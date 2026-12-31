@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,28 +46,31 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AnimalDefinition
@@ -92,7 +94,6 @@ import com.example.viewmodel.GoldenBonusOrb
 import com.example.viewmodel.GoldenBonusType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -109,12 +110,12 @@ fun MainPlayScreen(
     onOpenShop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val animal = GameCatalog.animalById(state.selectedAnimalId)
+    val animal = remember(state.selectedAnimalId) { GameCatalog.animalById(state.selectedAnimalId) }
     val level = state.levelOf(animal.id)
     val isMaxLevel = level >= animal.maxLevel
-    val levelUpCost = GameMath.animalLevelUpCost(animal, level)
+    val levelUpCost = remember(animal.id, level) { GameMath.animalLevelUpCost(animal, level) }
     val canLevelUp = !isMaxLevel && state.coins >= levelUpCost
-    val nextAnimal = GameMath.nextLockedAnimal(state)
+    val nextAnimal = remember(state.unlockedAnimalIds) { GameMath.nextLockedAnimal(state) }
     val animationsOn = state.settings.animationsEnabled
     val comboMult = GameMath.comboMultiplier(comboMeter)
 
@@ -122,34 +123,33 @@ fun MainPlayScreen(
     val ringProgress = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
 
-    val infinite = rememberInfiniteTransition(label = "animal_idle")
-    val idleFloat by infinite.animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "float_y"
-    )
-    val auraPulse by infinite.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "aura_scale"
-    )
-
-    var frameNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(floatingCoins.isNotEmpty(), activeGoldenBonus != null, animationsOn) {
-        if (floatingCoins.isNotEmpty() || activeGoldenBonus != null) {
-            while (floatingCoins.isNotEmpty() || activeGoldenBonus != null) {
-                frameNowMs = System.currentTimeMillis()
-                delay(16L)
-            }
-        }
+    // Only instantiate infinite animation clock when animations are enabled.
+    // State<Float> values are read strictly inside draw/graphicsLayer phases to avoid recomposition.
+    val idleFloatState: State<Float>
+    val auraPulseState: State<Float>
+    if (animationsOn) {
+        val infinite = rememberInfiniteTransition(label = "animal_idle")
+        idleFloatState = infinite.animateFloat(
+            initialValue = -6f,
+            targetValue = 6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "float_y"
+        )
+        auraPulseState = infinite.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "aura_scale"
+        )
+    } else {
+        idleFloatState = remember { mutableFloatStateOf(0f) }
+        auraPulseState = remember { mutableFloatStateOf(1f) }
     }
 
     val animalBitmap = rememberAnimalImage(animal.assetPath)
@@ -258,7 +258,6 @@ fun MainPlayScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Combo meter pill
             val comboColor = when (comboMult) {
                 5 -> Color(0xFFFF4D2E)
                 4 -> Color(0xFFFF9800)
@@ -304,7 +303,6 @@ fun MainPlayScreen(
                 )
             }
 
-            // Active x2 Boost countdown badge
             AnimatedVisibility(visible = boostRemainingSeconds > 0) {
                 Row(
                     modifier = Modifier
@@ -369,56 +367,31 @@ fun MainPlayScreen(
             val stageSide = minOf(maxWidth, maxHeight)
             val arenaW = maxWidth
             val arenaH = maxHeight
-            val effectiveFloatY = if (animationsOn) idleFloat else 0f
-            val effectiveAuraScale = if (animationsOn) auraPulse else 1f
-            val ringT = ringProgress.value
+            val highCombo = comboMult >= 3
+            val ringColor = if (comboMult >= 4) Color(0xFFFF9800) else animal.auraColor
 
-            // Glowing arena pedestal + tap ripple ring
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val baseRadius = (size.minDimension * 0.44f) * effectiveAuraScale
-                val ringColor = if (comboMult >= 4) Color(0xFFFF9800) else animal.auraColor
+            // Cached glowing arena pedestal + zero-recomposition tap ripple ring
+            ArenaPedestalLayer(
+                ringColor = ringColor,
+                highCombo = highCombo,
+                animationsOn = animationsOn,
+                auraPulseState = auraPulseState,
+                ringProgressState = ringProgress.asState()
+            )
 
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ringColor.copy(alpha = if (comboMult >= 3) 0.34f else 0.25f),
-                            ringColor.copy(alpha = 0.09f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = baseRadius * 1.15f
-                    ),
-                    radius = baseRadius * 1.15f,
-                    center = center
-                )
-
-                drawCircle(
-                    color = ringColor.copy(alpha = if (comboMult >= 3) 0.42f else 0.22f),
-                    radius = size.minDimension * 0.40f,
-                    center = center,
-                    style = Stroke(width = if (comboMult >= 3) 3.dp.toPx() else 2.dp.toPx())
-                )
-
-                if (animationsOn && ringT < 1f) {
-                    val expandRadius = size.minDimension * (0.28f + ringT * 0.22f)
-                    drawCircle(
-                        color = CoinGoldBright.copy(alpha = (1f - ringT) * 0.65f),
-                        radius = expandRadius,
-                        center = center,
-                        style = Stroke(width = (4.dp * (1f - ringT) + 1.dp).toPx())
-                    )
-                }
-            }
-
-            // Original animal PNG (or framed secret image)
+            // Original animal PNG (or framed secret image) — animated in graphicsLayer only
             if (animalBitmap != null) {
+                val animalMotionModifier = Modifier.graphicsLayer {
+                    translationY = if (animationsOn) idleFloatState.value * density else 0f
+                    val s = if (animationsOn) tapScale.value else 1f
+                    scaleX = s
+                    scaleY = s
+                }
                 if (animal.isSecret) {
                     Box(
                         modifier = Modifier
                             .size(stageSide * 0.78f)
-                            .offset { IntOffset(0, effectiveFloatY.roundToInt()) }
-                            .scale(if (animationsOn) tapScale.value else 1f)
+                            .then(animalMotionModifier)
                             .clip(RoundedCornerShape(32.dp))
                             .border(3.dp, animal.auraColor.copy(alpha = 0.85f), RoundedCornerShape(32.dp))
                             .testTag("current_animal_image")
@@ -437,91 +410,28 @@ fun MainPlayScreen(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .size(stageSide * 0.84f)
-                            .offset { IntOffset(0, effectiveFloatY.roundToInt()) }
-                            .scale(if (animationsOn) tapScale.value else 1f)
+                            .then(animalMotionModifier)
                             .testTag("current_animal_image")
                     )
                 }
             }
 
-            // Drifting Golden Bonus Orb
+            // Isolated golden orb leaf so its 60fps drift doesn't recompose the screen
             if (activeGoldenBonus != null) {
-                val p = ((frameNowMs - activeGoldenBonus.spawnTimeMs).toFloat() / activeGoldenBonus.durationMs.toFloat())
-                    .coerceIn(0f, 1f)
-                val xFrac = if (activeGoldenBonus.fromLeft) -0.42f + p * 0.84f else 0.42f - p * 0.84f
-                val bob = sin(p * 12.0).toFloat() * 18f
-                val xPx = (xFrac * arenaW.value * 2.2f).roundToInt()
-                val yPx = (((activeGoldenBonus.startYFraction - 0.5f) * arenaH.value * 1.4f) + bob).roundToInt()
-                val orbColor = if (activeGoldenBonus.type == GoldenBonusType.DOUBLE_BOOST) VioletAccent else CoinGold
-
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(xPx, yPx) }
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(CoinGoldBright, orbColor)
-                            )
-                        )
-                        .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
-                        .clickable { onCollectGoldenBonus() }
-                        .testTag("golden_bonus_orb"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (activeGoldenBonus.type == GoldenBonusType.DOUBLE_BOOST) {
-                            Text(
-                                text = "×2",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 18.sp
-                                ),
-                                color = ObsidianBg
-                            )
-                        } else {
-                            CoinIcon(size = 24.dp)
-                        }
-                        Text(
-                            text = if (activeGoldenBonus.type == GoldenBonusType.DOUBLE_BOOST) "30с" else "БОНУС",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = ObsidianBg,
-                            lineHeight = 10.sp
-                        )
-                    }
-                }
+                GoldenBonusOrbLayer(
+                    orb = activeGoldenBonus,
+                    arenaW = arenaW,
+                    arenaH = arenaH,
+                    onCollectGoldenBonus = onCollectGoldenBonus
+                )
             }
 
-            // Floating earned coin popups (including golden CRIT!)
-            if (animationsOn) {
-                floatingCoins.forEach { popup ->
-                    val elapsed = (frameNowMs - popup.createdAtMs).coerceIn(0L, 860L)
-                    val p = elapsed / 860f
-                    val alpha = (1f - p * p).coerceIn(0f, 1f)
-                    val risePx = (if (popup.isCrit) -145f else -110f) * p
-                    val xPx = ((popup.offsetXFraction - 0.5f) * stageSide.value * 1.4f).roundToInt()
-                    val yPx = ((popup.offsetYFraction - 0.5f) * stageSide.value * 1.1f).roundToInt() + risePx.roundToInt()
-
-                    Row(
-                        modifier = Modifier
-                            .offset { IntOffset(xPx, yPx) }
-                            .alpha(alpha)
-                            .scale(if (popup.isCrit) 1.25f + (1f - p) * 0.35f else 1f + (1f - p) * 0.22f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoinIcon(size = if (popup.isCrit) 22.dp else 18.dp)
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = popup.text,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (popup.isCrit) 24.sp else 21.sp
-                            ),
-                            color = if (popup.isCrit) Color(0xFFFFD600) else CoinGoldBright
-                        )
-                    }
-                }
+            // Isolated floating popups leaf so animations run in graphicsLayer without screen recomposition
+            if (animationsOn && floatingCoins.isNotEmpty()) {
+                FloatingCoinsLayer(
+                    floatingCoins = floatingCoins,
+                    stageSide = stageSide
+                )
             }
 
             if (state.totalTaps < 15L) {
@@ -582,6 +492,172 @@ fun MainPlayScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArenaPedestalLayer(
+    ringColor: Color,
+    highCombo: Boolean,
+    animationsOn: Boolean,
+    auraPulseState: State<Float>,
+    ringProgressState: State<Float>
+) {
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val baseRadius = size.minDimension * 0.44f * 1.15f
+                val glowBrush = Brush.radialGradient(
+                    colors = listOf(
+                        ringColor.copy(alpha = if (highCombo) 0.34f else 0.25f),
+                        ringColor.copy(alpha = 0.09f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = baseRadius
+                )
+                val borderStroke = Stroke(width = if (highCombo) 3.dp.toPx() else 2.dp.toPx())
+                val borderColor = ringColor.copy(alpha = if (highCombo) 0.42f else 0.22f)
+                val borderRadius = size.minDimension * 0.40f
+                val rippleBaseWidth = 4.dp.toPx()
+                val rippleMinWidth = 1.dp.toPx()
+                onDrawBehind {
+                    val auraScale = if (animationsOn) auraPulseState.value else 1f
+                    scale(scaleX = auraScale, scaleY = auraScale, pivot = center) {
+                        drawCircle(
+                            brush = glowBrush,
+                            radius = baseRadius,
+                            center = center
+                        )
+                    }
+                    drawCircle(
+                        color = borderColor,
+                        radius = borderRadius,
+                        center = center,
+                        style = borderStroke
+                    )
+                    if (animationsOn) {
+                        val ringT = ringProgressState.value
+                        if (ringT < 1f) {
+                            val expandRadius = size.minDimension * (0.28f + ringT * 0.22f)
+                            drawCircle(
+                                color = CoinGoldBright.copy(alpha = (1f - ringT) * 0.65f),
+                                radius = expandRadius,
+                                center = center,
+                                style = Stroke(width = rippleBaseWidth * (1f - ringT) + rippleMinWidth)
+                            )
+                        }
+                    }
+                }
+            }
+    )
+}
+
+@Composable
+private fun GoldenBonusOrbLayer(
+    orb: GoldenBonusOrb,
+    arenaW: Dp,
+    arenaH: Dp,
+    onCollectGoldenBonus: () -> Unit
+) {
+    val frameNowState = remember(orb.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(orb.id) {
+        while (true) {
+            frameNowState.longValue = System.currentTimeMillis()
+            delay(16L)
+        }
+    }
+
+    val orbBrush = remember(orb.type) {
+        val orbColor = if (orb.type == GoldenBonusType.DOUBLE_BOOST) VioletAccent else CoinGold
+        Brush.radialGradient(listOf(CoinGoldBright, orbColor))
+    }
+
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                val p = ((frameNowState.longValue - orb.spawnTimeMs).toFloat() / orb.durationMs.toFloat())
+                    .coerceIn(0f, 1f)
+                val xFrac = if (orb.fromLeft) -0.42f + p * 0.84f else 0.42f - p * 0.84f
+                val bob = sin(p * 12.0).toFloat() * 18f
+                translationX = xFrac * arenaW.value * 2.2f
+                translationY = ((orb.startYFraction - 0.5f) * arenaH.value * 1.4f) + bob
+            }
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(orbBrush)
+            .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+            .clickable { onCollectGoldenBonus() }
+            .testTag("golden_bonus_orb"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (orb.type == GoldenBonusType.DOUBLE_BOOST) {
+                Text(
+                    text = "×2",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    ),
+                    color = ObsidianBg
+                )
+            } else {
+                CoinIcon(size = 24.dp)
+            }
+            Text(
+                text = if (orb.type == GoldenBonusType.DOUBLE_BOOST) "30с" else "БОНУС",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = ObsidianBg,
+                lineHeight = 10.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingCoinsLayer(
+    floatingCoins: List<FloatingCoinText>,
+    stageSide: Dp
+) {
+    val frameNowState = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            frameNowState.longValue = System.currentTimeMillis()
+            delay(16L)
+        }
+    }
+
+    floatingCoins.forEach { popup ->
+        key(popup.id) {
+            Row(
+                modifier = Modifier.graphicsLayer {
+                    val elapsed = (frameNowState.longValue - popup.createdAtMs).coerceIn(0L, 860L)
+                    val p = elapsed / 860f
+                    alpha = (1f - p * p).coerceIn(0f, 1f)
+                    val risePx = (if (popup.isCrit) -145f else -110f) * p
+                    translationX = (popup.offsetXFraction - 0.5f) * stageSide.value * 1.4f
+                    translationY = ((popup.offsetYFraction - 0.5f) * stageSide.value * 1.1f) + risePx
+                    val s = if (popup.isCrit) 1.25f + (1f - p) * 0.35f else 1f + (1f - p) * 0.22f
+                    scaleX = s
+                    scaleY = s
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CoinIcon(size = if (popup.isCrit) 22.dp else 18.dp)
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = popup.text,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (popup.isCrit) 24.sp else 21.sp
+                    ),
+                    color = if (popup.isCrit) Color(0xFFFFD600) else CoinGoldBright
+                )
             }
         }
     }

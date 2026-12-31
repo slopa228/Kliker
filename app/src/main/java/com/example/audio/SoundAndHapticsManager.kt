@@ -26,6 +26,9 @@ class SoundAndHapticsManager(private val context: Context) {
     @Volatile
     private var musicActive = false
     private var lastTapSoundMs = 0L
+    @Volatile
+    private var lastSuccessSoundMs = 0L
+    private val activeTones = java.util.concurrent.atomic.AtomicInteger(0)
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -67,7 +70,7 @@ class SoundAndHapticsManager(private val context: Context) {
                 return
             }
             val now = System.currentTimeMillis()
-            if (now - lastTapSoundMs < 48L) return
+            if (now - lastTapSoundMs < 55L) return
             lastTapSoundMs = now
             if (clickSoundId != 0) {
                 val streamId = soundPool.play(clickSoundId, 0.95f, 0.95f, 1, 0, 1f)
@@ -90,9 +93,20 @@ class SoundAndHapticsManager(private val context: Context) {
             vibrateShort(35L, 180)
         }
         if (soundEnabled) {
+            val now = System.currentTimeMillis()
+            if (now - lastSuccessSoundMs < 110L) return
+            lastSuccessSoundMs = now
+            if (activeTones.incrementAndGet() > 2) {
+                activeTones.decrementAndGet()
+                return
+            }
             scope.launch {
-                playToneSync(523.25, 587.33, 85, 0.24f)
-                playToneSync(659.25, 783.99, 130, 0.26f)
+                try {
+                    playToneSync(523.25, 587.33, 85, 0.24f)
+                    playToneSync(659.25, 783.99, 130, 0.26f)
+                } finally {
+                    activeTones.decrementAndGet()
+                }
             }
         }
     }
@@ -102,10 +116,18 @@ class SoundAndHapticsManager(private val context: Context) {
             vibrateShort(55L, 220)
         }
         if (soundEnabled) {
+            if (activeTones.incrementAndGet() > 3) {
+                activeTones.decrementAndGet()
+                return
+            }
             scope.launch {
-                playToneSync(523.25, 523.25, 80, 0.24f)
-                playToneSync(659.25, 659.25, 80, 0.24f)
-                playToneSync(783.99, 1046.50, 210, 0.28f)
+                try {
+                    playToneSync(523.25, 523.25, 80, 0.24f)
+                    playToneSync(659.25, 659.25, 80, 0.24f)
+                    playToneSync(783.99, 1046.50, 210, 0.28f)
+                } finally {
+                    activeTones.decrementAndGet()
+                }
             }
         }
     }

@@ -14,6 +14,7 @@ import com.example.data.GameStorage
 import com.example.data.NumberFormatter
 import com.example.data.OfflineRewardInfo
 import com.example.data.UpgradeDefinition
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,6 +97,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private var lastTapMs = 0L
     private var boostEndTimeMs = 0L
     private var nextBonusSpawnMs = 0L
+    private val saveLock = Any()
     private val notifiedReadyAchievements = mutableSetOf<String>()
 
     init {
@@ -139,9 +141,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                             runCoinsEarned = s.runCoinsEarned + delta
                         )
                     }
-                    checkNewAchievementNotifications(_state.value)
-                    if (tickCount % 10 == 0) {
-                        saveNow()
+                    if (tickCount % 5 == 0) {
+                        checkNewAchievementNotifications(_state.value)
+                    }
+                    if (tickCount % 25 == 0) {
+                        saveAsync()
                     }
                 }
 
@@ -275,13 +279,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 createdAtMs = now,
                 isCrit = isCrit
             )
-            _floatingCoins.update { list -> (list + popup).takeLast(12) }
+            _floatingCoins.update { list -> (list + popup).takeLast(10) }
         }
 
         checkNewAchievementNotifications(updated)
 
-        if (now - lastSaveMs >= 1_200L) {
-            saveNow()
+        if (now - lastSaveMs >= 2_500L) {
+            saveAsync(updated)
         }
     }
 
@@ -608,9 +612,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun saveNow() {
         val now = System.currentTimeMillis()
         val stamped = _state.value.copy(lastActiveTimestampMs = now)
-        _state.value = stamped
-        storage.save(stamped)
+        synchronized(saveLock) {
+            storage.save(stamped)
+        }
         lastSaveMs = now
+    }
+
+    private fun saveAsync(snapshot: GameState = _state.value) {
+        val now = System.currentTimeMillis()
+        val stamped = snapshot.copy(lastActiveTimestampMs = now)
+        lastSaveMs = now
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(saveLock) {
+                storage.save(stamped)
+            }
+        }
     }
 
     fun onAppPaused() {
@@ -625,8 +641,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun checkNewAchievementNotifications(state: GameState) {
+        if (notifiedReadyAchievements.size >= GameCatalog.achievements.size) return
         GameCatalog.achievements.forEach { ach ->
-            if (GameMath.isAchievementReady(ach, state) && notifiedReadyAchievements.add(ach.id)) {
+            if (ach.id !in notifiedReadyAchievements && GameMath.isAchievementReady(ach, state)) {
+                notifiedReadyAchievements.add(ach.id)
                 showBanner(
                     title = "Достижение: ${ach.titleRu}",
                     subtitle = "Заберите +${NumberFormatter.formatLong(ach.bonusCoins)} монет в «Наградах»",

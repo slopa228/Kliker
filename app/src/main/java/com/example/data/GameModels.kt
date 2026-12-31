@@ -434,12 +434,20 @@ object GameCatalog {
 
     val allAnimals: List<AnimalDefinition> = animals + secretAnimals
 
-    fun animalById(id: Int): AnimalDefinition = allAnimals.firstOrNull { it.id == id } ?: animals.first()
-    fun backgroundById(id: String): BackgroundTheme = backgrounds.firstOrNull { it.id == id } ?: backgrounds.first()
+    private val animalsById: Map<Int, AnimalDefinition> = allAnimals.associateBy { it.id }
+    private val backgroundsById: Map<String, BackgroundTheme> = backgrounds.associateBy { it.id }
+    private val secretsByCode: Map<String, AnimalDefinition> = secretAnimals
+        .mapNotNull { animal -> animal.secretCode?.lowercase()?.let { it to animal } }
+        .toMap()
+    private val dailyRewardsByDay: Map<Int, DailyRewardDay> = dailyRewards.associateBy { it.day }
+
+    fun animalById(id: Int): AnimalDefinition = animalsById[id] ?: animals.first()
+    fun backgroundById(id: String): BackgroundTheme = backgroundsById[id] ?: backgrounds.first()
+    fun dailyRewardByDay(day: Int): DailyRewardDay = dailyRewardsByDay[day] ?: dailyRewards.first()
     fun secretByCode(rawCode: String): AnimalDefinition? {
         val normalized = rawCode.trim().lowercase()
         if (normalized.isEmpty()) return null
-        return secretAnimals.firstOrNull { it.secretCode?.lowercase() == normalized }
+        return secretsByCode[normalized]
     }
 }
 
@@ -447,7 +455,7 @@ object GameMath {
     const val OFFLINE_MIN_SECONDS = 60L
     const val OFFLINE_MAX_SECONDS = 8L * 3600L
     const val OFFLINE_EFFICIENCY = 0.50
-    const val CRIT_CHANCE = 0.08
+    const val CRIT_CHANCE = 0.03
     const val CRIT_MULTIPLIER = 10.0
     const val PRESTIGE_COIN_THRESHOLD = 1_000_000.0
     const val PRESTIGE_STAR_BONUS = 0.25
@@ -580,7 +588,7 @@ object GameMath {
     }
 
     fun dailyRewardCoins(day: Int, state: GameState): Long {
-        val def = GameCatalog.dailyRewards.firstOrNull { it.day == day } ?: GameCatalog.dailyRewards.first()
+        val def = GameCatalog.dailyRewardByDay(day)
         return (def.baseCoins * prestigeMultiplier(state)).roundToLong()
     }
 
@@ -600,16 +608,39 @@ object NumberFormatter {
     fun format(value: Double): String {
         val abs = kotlin.math.abs(value)
         return when {
-            abs >= 1_000_000_000.0 -> String.format(java.util.Locale.US, "%.2fB", value / 1_000_000_000.0)
-                .replace('.', ',')
-            abs >= 1_000_000.0 -> String.format(java.util.Locale.US, "%.2fM", value / 1_000_000.0)
-                .replace('.', ',')
-            abs >= 10_000.0 -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
-                .replace('.', ',')
+            abs >= 1_000_000_000.0 -> formatScaled(value / 1_000_000_000.0, 2, "B")
+            abs >= 1_000_000.0 -> formatScaled(value / 1_000_000.0, 2, "M")
+            abs >= 10_000.0 -> formatScaled(value / 1_000.0, 1, "K")
             abs >= 1_000.0 -> formatWithSpaces(value.roundToLong())
-            value == value.roundToLong().toDouble() -> value.roundToLong().toString()
-            else -> String.format(java.util.Locale.US, "%.1f", value).replace('.', ',')
+            else -> {
+                val rounded = value.roundToLong()
+                if (abs(value - rounded.toDouble()) < 0.0001) {
+                    rounded.toString()
+                } else {
+                    formatScaled(value, 1, "")
+                }
+            }
         }
+    }
+
+    private fun abs(v: Double): Double = kotlin.math.abs(v)
+
+    private fun formatScaled(value: Double, decimals: Int, suffix: String): String {
+        val factor = if (decimals == 2) 100.0 else 10.0
+        val scaled = (value * factor).roundToLong()
+        val negative = scaled < 0L
+        val absScaled = if (negative) -scaled else scaled
+        val divisor = factor.toLong()
+        val intPart = absScaled / divisor
+        val fracPart = absScaled % divisor
+        val sb = StringBuilder(12)
+        if (negative) sb.append('-')
+        sb.append(intPart)
+        sb.append(',')
+        if (decimals == 2 && fracPart < 10L) sb.append('0')
+        sb.append(fracPart)
+        if (suffix.isNotEmpty()) sb.append(suffix)
+        return sb.toString()
     }
 
     fun formatLong(value: Long): String = format(value.toDouble())

@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,37 +70,31 @@ fun CoinIcon(
     size: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(size)) {
-        val radius = this.size.minDimension / 2f
-        val center = Offset(this.size.width / 2f, this.size.height / 2f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(CoinGoldBright, CoinGold, CoinGoldDeep),
-                center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
-                radius = radius * 1.4f
-            ),
-            radius = radius,
-            center = center
-        )
-        drawCircle(
-            color = CoinGoldBright.copy(alpha = 0.65f),
-            radius = radius * 0.72f,
-            center = center,
-            style = Stroke(width = radius * 0.14f)
-        )
-        drawCircle(
-            color = Color(0xFF92400E).copy(alpha = 0.4f),
-            radius = radius * 0.94f,
-            center = center,
-            style = Stroke(width = radius * 0.08f)
-        )
-        // Small sparkle shine
-        drawCircle(
-            color = Color.White.copy(alpha = 0.75f),
-            radius = radius * 0.16f,
-            center = Offset(center.x - radius * 0.34f, center.y - radius * 0.34f)
-        )
-    }
+    Spacer(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val radius = this.size.minDimension / 2f
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val fillBrush = Brush.radialGradient(
+                    colors = listOf(CoinGoldBright, CoinGold, CoinGoldDeep),
+                    center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
+                    radius = radius * 1.4f
+                )
+                val innerStroke = Stroke(width = radius * 0.14f)
+                val outerStroke = Stroke(width = radius * 0.08f)
+                val innerColor = CoinGoldBright.copy(alpha = 0.65f)
+                val outerColor = Color(0xFF92400E).copy(alpha = 0.4f)
+                val shineColor = Color.White.copy(alpha = 0.75f)
+                val shineCenter = Offset(center.x - radius * 0.34f, center.y - radius * 0.34f)
+                onDrawBehind {
+                    drawCircle(brush = fillBrush, radius = radius, center = center)
+                    drawCircle(color = innerColor, radius = radius * 0.72f, center = center, style = innerStroke)
+                    drawCircle(color = outerColor, radius = radius * 0.94f, center = center, style = outerStroke)
+                    drawCircle(color = shineColor, radius = radius * 0.16f, center = shineCenter)
+                }
+            }
+    )
 }
 
 @Composable
@@ -115,16 +110,17 @@ fun TopHudBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val hudBrush = remember {
+            Brush.horizontalGradient(
+                listOf(SurfaceCard, Color(0xFF1F2438), SurfaceCard)
+            )
+        }
         // Primary coin balance pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(SurfaceCard, Color(0xFF1F2438), SurfaceCard)
-                    )
-                )
+                .background(hudBrush)
                 .border(1.dp, CoinGold.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

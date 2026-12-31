@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -66,14 +67,22 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val boostMult = if (boostRemaining > 0) 2.0 else 1.0
-                val comboMult = GameMath.comboMultiplier(comboMeter).toDouble()
-                val coinsPerTap = GameMath.coinsPerTap(state, boostMult) * comboMult
-                val coinsPerSec = GameMath.coinsPerSecond(state, boostMult)
-                val claimableAchievements = GameMath.claimableAchievementsCount(state)
-                val dailyReadyCount = if (GameMath.isDailyRewardAvailable(state)) 1 else 0
-                val nextLocked = GameMath.nextLockedAnimal(state)
+                val comboMult = remember(comboMeter) { GameMath.comboMultiplier(comboMeter).toDouble() }
+                val coinsPerTap = remember(state.selectedAnimalId, state.animalLevels, state.upgradeLevels, state.prestigeStars, boostMult, comboMult) {
+                    GameMath.coinsPerTap(state, boostMult) * comboMult
+                }
+                val coinsPerSec = remember(state.unlockedAnimalIds, state.animalLevels, state.upgradeLevels, state.prestigeStars, boostMult) {
+                    GameMath.coinsPerSecond(state, boostMult)
+                }
+                val claimableAchievements = remember(state.totalTaps, state.totalCoinsEarned, state.unlockedAnimalIds, state.animalLevels, state.upgradeLevels, state.claimedAchievementIds) {
+                    GameMath.claimableAchievementsCount(state)
+                }
+                val dailyReadyCount = remember(state.lastDailyClaimDay) {
+                    if (GameMath.isDailyRewardAvailable(state)) 1 else 0
+                }
+                val nextLocked = remember(state.unlockedAnimalIds) { GameMath.nextLockedAnimal(state) }
                 val canUnlockNext = nextLocked != null && state.coins >= nextLocked.unlockCost
-                val selectedBg = GameCatalog.backgroundById(state.selectedBackgroundId)
+                val selectedBg = remember(state.selectedBackgroundId) { GameCatalog.backgroundById(state.selectedBackgroundId) }
 
                 BiomeBackground(
                     theme = selectedBg,

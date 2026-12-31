@@ -273,5 +273,16 @@ class AnimalClickerGameTest {
         assertTrue("meme_click should not be empty", clickBytes.size > 10_000)
         assertTrue("bg_music should not be empty", musicBytes.size > 100_000)
     }
+
+    @Test
+    fun critChanceIsLoweredAndNumberFormatterMatchesExpectedOutput() {
+        assertEquals(0.03, GameMath.CRIT_CHANCE, 0.0001)
+        assertEquals("0", com.example.data.NumberFormatter.format(0.0))
+        assertEquals("1,5", com.example.data.NumberFormatter.format(1.5))
+        assertEquals("1 234", com.example.data.NumberFormatter.format(1234.0))
+        assertEquals("12,5K", com.example.data.NumberFormatter.format(12_500.0))
+        assertEquals("1,05M", com.example.data.NumberFormatter.format(1_050_000.0))
+        assertEquals("2,40B", com.example.data.NumberFormatter.format(2_400_000_000.0))
+    }
 }
 
