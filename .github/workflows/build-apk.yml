@@ -30,18 +30,29 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Prepare debug keystore
+      - name: Restore debug keystore from base64
+        env:
+          SECRET_DEBUG_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_B64: ${{ secrets.BASE64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
-              keytool -genkeypair -v -keystore debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          if [ -n "$SECRET_DEBUG_B64" ]; then
+            echo "Using secret DEBUG_KEYSTORE_BASE64"
+            printf '%s' "$SECRET_DEBUG_B64" | tr -d '\r\n ' | base64 -d > debug.keystore
+          elif [ -n "$SECRET_KEYSTORE_B64" ]; then
+            echo "Using secret KEYSTORE_BASE64"
+            printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > debug.keystore
+          elif [ -n "$SECRET_B64" ]; then
+            echo "Using secret BASE64"
+            printf '%s' "$SECRET_B64" | tr -d '\r\n ' | base64 -d > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Using repository file debug.keystore.base64"
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          else
+            echo "::error::Keystore base64 not found! Add DEBUG_KEYSTORE_BASE64 secret or commit debug.keystore.base64."
+            exit 1
           fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
 
       - name: Make gradlew executable
         run: chmod +x gradlew
