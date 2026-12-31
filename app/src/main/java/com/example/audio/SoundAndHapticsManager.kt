@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
@@ -12,9 +13,7 @@ import android.os.VibratorManager
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.exp
@@ -22,7 +21,9 @@ import kotlin.math.sin
 
 class SoundAndHapticsManager(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var musicJob: Job? = null
+    private val musicLock = Any()
+    private var mediaPlayer: MediaPlayer? = null
+    @Volatile
     private var musicActive = false
     private var lastTapSoundMs = 0L
 
@@ -35,7 +36,7 @@ class SoundAndHapticsManager(private val context: Context) {
     }
 
     private val soundPool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(4)
+        .setMaxStreams(6)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_GAME)
@@ -46,6 +47,10 @@ class SoundAndHapticsManager(private val context: Context) {
 
     private val kvaSoundId: Int = runCatching {
         soundPool.load(context, R.raw.one_kva, 1)
+    }.getOrDefault(0)
+
+    private val clickSoundId: Int = runCatching {
+        soundPool.load(context, R.raw.meme_click, 1)
     }.getOrDefault(0)
 
     fun playTap(
@@ -64,6 +69,10 @@ class SoundAndHapticsManager(private val context: Context) {
             val now = System.currentTimeMillis()
             if (now - lastTapSoundMs < 48L) return
             lastTapSoundMs = now
+            if (clickSoundId != 0) {
+                val streamId = soundPool.play(clickSoundId, 0.95f, 0.95f, 1, 0, 1f)
+                if (streamId != 0) return
+            }
             val pitch = 680.0 + (now % 5) * 45.0
             playTone(freqStart = pitch, freqEnd = pitch * 1.32, durationMs = 70, volume = 0.22f)
         }
@@ -104,82 +113,74 @@ class SoundAndHapticsManager(private val context: Context) {
     fun setMusicEnabled(enabled: Boolean) {
         if (enabled == musicActive) return
         musicActive = enabled
-        if (enabled) {
-            startMusicLoop()
-        } else {
-            musicJob?.cancel()
-            musicJob = null
+        scope.launch {
+            synchronized(musicLock) {
+                if (enabled && musicActive) {
+                    startOrResumeMusicLocked()
+                } else {
+                    pauseMusicLocked()
+                }
+            }
         }
     }
 
     fun release() {
         musicActive = false
-        musicJob?.cancel()
-        musicJob = null
+        synchronized(musicLock) {
+            runCatching {
+                mediaPlayer?.let { player ->
+                    if (player.isPlaying) {
+                        player.stop()
+                    }
+                    player.release()
+                }
+            }
+            mediaPlayer = null
+        }
         runCatching { soundPool.release() }
     }
 
-    private fun startMusicLoop() {
-        musicJob?.cancel()
-        musicJob = scope.launch {
-            val sampleRate = 22050
-            val bufferSize = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
-
-            val track = runCatching {
-                AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_GAME)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setSampleRate(sampleRate)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(bufferSize)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-            }.getOrNull() ?: return@launch
-
-            // Soft relaxing pentatonic ambient melody
-            val notes = doubleArrayOf(261.63, 293.66, 329.63, 392.00, 440.00, 392.00, 329.63, 293.66)
-            val bassNotes = doubleArrayOf(130.81, 130.81, 146.83, 146.83, 164.81, 164.81, 130.81, 110.00)
-            val noteSamples = (sampleRate * 0.55).toInt()
-            val pcm = ShortArray(noteSamples)
-
+    private fun startOrResumeMusicLocked() {
+        runCatching {
+            val existing = mediaPlayer
+            if (existing != null) {
+                if (!existing.isPlaying) {
+                    existing.start()
+                }
+                return@runCatching
+            }
+            val afd = context.resources.openRawResourceFd(R.raw.bg_music) ?: return@runCatching
+            val player = MediaPlayer()
             try {
-                track.play()
-                var idx = 0
-                while (isActive && musicActive) {
-                    val f = notes[idx % notes.size]
-                    val bf = bassNotes[idx % bassNotes.size]
-                    for (i in 0 until noteSamples) {
-                        val t = i.toDouble() / sampleRate
-                        val env = exp(-t * 4.2) * (1.0 - exp(-t * 45.0))
-                        val padEnv = sin(PI * i / noteSamples)
-                        val melody = sin(2.0 * PI * f * t) * 0.65 + sin(4.0 * PI * f * t) * 0.15
-                        val bass = sin(2.0 * PI * bf * t) * 0.35
-                        val sample = (melody * env + bass * padEnv) * 0.11
-                        pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                    }
-                    track.write(pcm, 0, pcm.size)
-                    idx++
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                player.isLooping = true
+                player.setVolume(0.55f, 0.55f)
+                player.prepare()
+                if (musicActive) {
+                    player.start()
+                    mediaPlayer = player
+                } else {
+                    player.release()
                 }
-            } catch (_: Throwable) {
-                // Ignore audio interruption cleanly
+            } catch (t: Throwable) {
+                runCatching { player.release() }
             } finally {
-                runCatching {
-                    track.stop()
-                    track.release()
-                }
+                runCatching { afd.close() }
+            }
+        }
+    }
+
+    private fun pauseMusicLocked() {
+        runCatching {
+            val player = mediaPlayer ?: return@runCatching
+            if (player.isPlaying) {
+                player.pause()
             }
         }
     }

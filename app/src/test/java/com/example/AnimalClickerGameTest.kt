@@ -259,5 +259,19 @@ class AnimalClickerGameTest {
         assertEquals(1_500_000.0, restored.runCoinsEarned, 0.01)
         storage.reset()
     }
+
+    @Test
+    fun customClickSoundAndBackgroundMusicAreBundled() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clickResId = context.resources.getIdentifier("meme_click", "raw", context.packageName)
+        val musicResId = context.resources.getIdentifier("bg_music", "raw", context.packageName)
+        assertTrue("R.raw.meme_click should exist", clickResId != 0)
+        assertTrue("R.raw.bg_music should exist", musicResId != 0)
+
+        val clickBytes = context.resources.openRawResource(clickResId).use { it.readBytes() }
+        val musicBytes = context.resources.openRawResource(musicResId).use { it.readBytes() }
+        assertTrue("meme_click should not be empty", clickBytes.size > 10_000)
+        assertTrue("bg_music should not be empty", musicBytes.size > 100_000)
+    }
 }
 

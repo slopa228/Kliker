@@ -168,7 +168,7 @@ fun SettingsScreen(
                 icon = Icons.Rounded.MusicNote,
                 iconTint = VioletAccent,
                 title = "Музыка",
-                subtitle = "Спокойная фоновая мелодия (оффлайн)",
+                subtitle = "Фоновая песня (оффлайн)",
                 checked = state.settings.musicEnabled,
                 onToggle = onToggleMusic,
                 testTag = "toggle_music"
