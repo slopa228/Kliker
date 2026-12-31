@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material3.Button
@@ -52,15 +55,20 @@ import com.example.ui.theme.SurfaceStroke
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletAccent
 
 @Composable
 fun AchievementsScreen(
     state: GameState,
     onClaim: (AchievementDefinition) -> Unit,
+    onClaimDailyReward: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val claimedCount = state.claimedAchievementIds.size
     val totalCount = GameCatalog.achievements.size
+    val today = GameMath.localEpochDay()
+    val dailyAvailable = GameMath.isDailyRewardAvailable(state, today)
+    val rewardDay = GameMath.nextDailyRewardDay(state, today)
 
     LazyColumn(
         modifier = modifier
@@ -70,18 +78,37 @@ fun AchievementsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Column(modifier = Modifier.padding(bottom = 4.dp)) {
+            Column(modifier = Modifier.padding(bottom = 2.dp)) {
                 Text(
-                    text = "Достижения",
+                    text = "Награды и достижения",
                     style = MaterialTheme.typography.headlineSmall,
                     color = TextPrimary
                 )
                 Text(
-                    text = "Выполнено: $claimedCount из $totalCount • Забирайте бонусные монеты!",
+                    text = "Выполнено достижений: $claimedCount из $totalCount",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
             }
+        }
+
+        // 7-day Daily Rewards Card
+        item {
+            DailyRewardsCard(
+                state = state,
+                dailyAvailable = dailyAvailable,
+                activeDay = rewardDay,
+                onClaim = onClaimDailyReward
+            )
+        }
+
+        item {
+            Text(
+                text = "Достижения",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = TextSecondary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
         }
 
         items(GameCatalog.achievements, key = { it.id }) { def ->
@@ -101,6 +128,162 @@ fun AchievementsScreen(
         }
 
         item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun DailyRewardsCard(
+    state: GameState,
+    dailyAvailable: Boolean,
+    activeDay: Int,
+    onClaim: () -> Unit
+) {
+    val activeBonus = GameMath.dailyRewardCoins(activeDay, state)
+
+    Surface(
+        color = SurfaceCard,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (dailyAvailable) 1.5.dp else 1.dp,
+                color = if (dailyAvailable) CoinGold else SurfaceStroke,
+                shape = RoundedCornerShape(22.dp)
+            )
+            .testTag("daily_rewards_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CoinGold.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarToday,
+                            contentDescription = null,
+                            tint = CoinGoldBright,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Ежедневная награда",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = if (dailyAvailable) {
+                                "День $activeDay • +${NumberFormatter.formatLong(activeBonus)} монет"
+                            } else {
+                                "Сегодня уже получено • серия: ${state.dailyStreak} дн."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (dailyAvailable) CoinGoldBright else EmeraldAccent
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(GameCatalog.dailyRewards, key = { it.day }) { dayDef ->
+                    val claimed = if (dailyAvailable) dayDef.day < activeDay else dayDef.day <= activeDay
+                    val isToday = dailyAvailable && dayDef.day == activeDay
+                    val coins = GameMath.dailyRewardCoins(dayDef.day, state)
+
+                    Column(
+                        modifier = Modifier
+                            .width(68.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                when {
+                                    isToday -> CoinGold.copy(alpha = 0.2f)
+                                    claimed -> EmeraldAccent.copy(alpha = 0.14f)
+                                    else -> ObsidianBg.copy(alpha = 0.72f)
+                                }
+                            )
+                            .border(
+                                width = if (isToday) 1.5.dp else 1.dp,
+                                color = when {
+                                    isToday -> CoinGoldBright
+                                    claimed -> EmeraldAccent.copy(alpha = 0.6f)
+                                    dayDef.isGrand -> VioletAccent.copy(alpha = 0.6f)
+                                    else -> SurfaceStroke
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Д${dayDef.day}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isToday) CoinGoldBright else TextSecondary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        if (claimed) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = EmeraldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            CoinIcon(size = 18.dp)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = NumberFormatter.formatLong(coins),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (isToday) CoinGoldBright else TextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Button(
+                onClick = onClaim,
+                enabled = dailyAvailable,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CoinGold,
+                    contentColor = ObsidianBg,
+                    disabledContainerColor = SurfaceStroke.copy(alpha = 0.55f),
+                    disabledContentColor = TextSecondary
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("claim_daily_reward_btn")
+            ) {
+                Text(
+                    text = if (dailyAvailable) {
+                        "Забрать награду Дня $activeDay (+${NumberFormatter.formatLong(activeBonus)})"
+                    } else {
+                        "Приходите завтра за новой наградой"
+                    },
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
     }
 }
 

@@ -8,12 +8,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,12 +22,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.GameCatalog
 import com.example.data.GameMath
+import com.example.ui.components.BiomeBackground
 import com.example.ui.components.FloatingBannerNotice
 import com.example.ui.components.GameBottomBar
+import com.example.ui.components.OfflineRewardDialog
 import com.example.ui.components.TopHudBar
 import com.example.ui.screens.AchievementsScreen
 import com.example.ui.screens.MainPlayScreen
@@ -37,8 +37,6 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShopScreen
 import com.example.ui.screens.UpgradesScreen
 import com.example.ui.theme.AnimalClickerTheme
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ObsidianBgTop
 import com.example.viewmodel.GameTab
 import com.example.viewmodel.GameViewModel
 
@@ -58,26 +56,29 @@ class MainActivity : ComponentActivity() {
                 val currentTab by gameViewModel.currentTab.collectAsStateWithLifecycle()
                 val floatingCoins by gameViewModel.floatingCoins.collectAsStateWithLifecycle()
                 val banner by gameViewModel.banner.collectAsStateWithLifecycle()
+                val comboMeter by gameViewModel.comboMeter.collectAsStateWithLifecycle()
+                val boostRemaining by gameViewModel.boostRemainingSeconds.collectAsStateWithLifecycle()
+                val goldenBonus by gameViewModel.activeGoldenBonus.collectAsStateWithLifecycle()
+                val offlineReward by gameViewModel.offlineReward.collectAsStateWithLifecycle()
 
-                // Return to main Play screen on system Back when on secondary tabs
                 BackHandler(enabled = currentTab != GameTab.PLAY) {
                     gameViewModel.selectTab(GameTab.PLAY)
                 }
 
-                val coinsPerTap = GameMath.coinsPerTap(state)
-                val coinsPerSec = GameMath.coinsPerSecond(state)
-                val claimableCount = GameMath.claimableAchievementsCount(state)
+                val boostMult = if (boostRemaining > 0) 2.0 else 1.0
+                val comboMult = GameMath.comboMultiplier(comboMeter).toDouble()
+                val coinsPerTap = GameMath.coinsPerTap(state, boostMult) * comboMult
+                val coinsPerSec = GameMath.coinsPerSecond(state, boostMult)
+                val claimableAchievements = GameMath.claimableAchievementsCount(state)
+                val dailyReadyCount = if (GameMath.isDailyRewardAvailable(state)) 1 else 0
                 val nextLocked = GameMath.nextLockedAnimal(state)
                 val canUnlockNext = nextLocked != null && state.coins >= nextLocked.unlockCost
+                val selectedBg = GameCatalog.backgroundById(state.selectedBackgroundId)
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(ObsidianBgTop, ObsidianBg, ObsidianBg)
-                            )
-                        )
+                BiomeBackground(
+                    theme = selectedBg,
+                    animationsEnabled = state.settings.animationsEnabled,
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     Column(
                         modifier = Modifier
@@ -95,7 +96,11 @@ class MainActivity : ComponentActivity() {
                                 GameTab.PLAY -> MainPlayScreen(
                                     state = state,
                                     floatingCoins = floatingCoins,
+                                    comboMeter = comboMeter,
+                                    boostRemainingSeconds = boostRemaining,
+                                    activeGoldenBonus = goldenBonus,
                                     onTapAnimal = gameViewModel::onAnimalTap,
+                                    onCollectGoldenBonus = gameViewModel::collectGoldenBonus,
                                     onUnlockNextAnimal = { gameViewModel.unlockNextAnimal() },
                                     onLevelUpCurrent = gameViewModel::levelUpAnimal,
                                     onOpenShop = { gameViewModel.selectTab(GameTab.SHOP) }
@@ -111,12 +116,14 @@ class MainActivity : ComponentActivity() {
                                 GameTab.UPGRADES -> UpgradesScreen(
                                     state = state,
                                     onBuyUpgrade = gameViewModel::buyUpgrade,
-                                    onLevelUpAnimal = gameViewModel::levelUpAnimal
+                                    onLevelUpAnimal = gameViewModel::levelUpAnimal,
+                                    onPerformPrestige = { gameViewModel.performPrestige() }
                                 )
 
                                 GameTab.ACHIEVEMENTS -> AchievementsScreen(
                                     state = state,
-                                    onClaim = gameViewModel::claimAchievement
+                                    onClaim = gameViewModel::claimAchievement,
+                                    onClaimDailyReward = gameViewModel::claimDailyReward
                                 )
 
                                 GameTab.SETTINGS -> SettingsScreen(
@@ -126,11 +133,11 @@ class MainActivity : ComponentActivity() {
                                     onToggleVibration = gameViewModel::toggleVibration,
                                     onToggleAnimations = gameViewModel::toggleAnimations,
                                     onResetProgress = gameViewModel::resetProgress,
-                                    onRedeemCode = gameViewModel::redeemCode
+                                    onRedeemCode = gameViewModel::redeemCode,
+                                    onSelectBackground = gameViewModel::unlockOrSelectBackground
                                 )
                             }
 
-                            // Floating achievement / unlock banner notification
                             val activeBanner = banner
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = activeBanner != null,
@@ -148,9 +155,17 @@ class MainActivity : ComponentActivity() {
 
                         GameBottomBar(
                             currentTab = currentTab,
-                            claimableAchievements = claimableCount,
+                            claimableAchievements = claimableAchievements + dailyReadyCount,
                             canUnlockNextAnimal = canUnlockNext,
                             onSelectTab = gameViewModel::selectTab
+                        )
+                    }
+
+                    val pendingOffline = offlineReward
+                    if (pendingOffline != null) {
+                        OfflineRewardDialog(
+                            reward = pendingOffline,
+                            onCollect = gameViewModel::collectOfflineReward
                         )
                     }
                 }

@@ -191,5 +191,73 @@ class AnimalClickerGameTest {
         assertEquals(artem.id, loaded.selectedAnimalId)
         storage.reset()
     }
+
+    @Test
+    fun newMechanicsMathAndPersistenceWorkCorrectly() {
+        // Combo tiers
+        assertEquals(1, GameMath.comboMultiplier(0f))
+        assertEquals(2, GameMath.comboMultiplier(0.30f))
+        assertEquals(3, GameMath.comboMultiplier(0.55f))
+        assertEquals(4, GameMath.comboMultiplier(0.80f))
+        assertEquals(5, GameMath.comboMultiplier(0.95f))
+
+        // Offline earnings capped at 8 hours with 50% efficiency
+        val now = 1_700_000_000_000L
+        val passiveState = GameState(
+            unlockedAnimalIds = setOf(1, 2),
+            animalLevels = mapOf(1 to 1, 2 to 1), // Mouse = 1 coin/sec
+            lastActiveTimestampMs = now - (10L * 3600L * 1000L) // 10 hours ago -> cap to 8h
+        )
+        val offline = GameMath.computeOfflineEarnings(passiveState, now)
+        assertTrue("Offline reward should be computed", offline != null)
+        assertEquals(8L * 3600L, offline!!.secondsAway)
+        assertEquals(8L * 3600L * 0.50, offline.coinsEarned, 0.01)
+
+        // Prestige check
+        val prestigeState = GameState(
+            unlockedAnimalIds = (1..10).toSet(),
+            runCoinsEarned = 1_000_000.0
+        )
+        assertTrue(GameMath.canPrestige(prestigeState))
+        assertTrue(GameMath.pendingPrestigeStars(prestigeState) >= 2L)
+
+        // Daily reward streak
+        val today = 2026365L
+        val yesterdayState = GameState(dailyStreak = 3, lastDailyClaimDay = 2026364L)
+        assertTrue(GameMath.isDailyRewardAvailable(yesterdayState, today))
+        assertEquals(4, GameMath.nextDailyRewardDay(yesterdayState, today))
+
+        // Year rollover Dec 31 -> Jan 1
+        val jan1 = 2027001L
+        val dec31State = GameState(dailyStreak = 4, lastDailyClaimDay = 2026365L)
+        assertTrue(GameMath.isConsecutiveDay(dec31State.lastDailyClaimDay, jan1))
+        assertEquals(5, GameMath.nextDailyRewardDay(dec31State, jan1))
+
+        // Persistence of new fields
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = GameStorage(context)
+        val full = GameState(
+            coins = 999.0,
+            runCoinsEarned = 1_500_000.0,
+            prestigeStars = 4L,
+            prestigeCount = 2,
+            dailyStreak = 5,
+            lastDailyClaimDay = today,
+            selectedBackgroundId = "cosmos",
+            unlockedBackgroundIds = setOf("obsidian", "forest", "cosmos"),
+            lastActiveTimestampMs = now
+        )
+        storage.save(full)
+        val restored = storage.load()
+        assertEquals(4L, restored.prestigeStars)
+        assertEquals(2, restored.prestigeCount)
+        assertEquals(5, restored.dailyStreak)
+        assertEquals(today, restored.lastDailyClaimDay)
+        assertEquals("cosmos", restored.selectedBackgroundId)
+        assertTrue("cosmos" in restored.unlockedBackgroundIds)
+        assertEquals(now, restored.lastActiveTimestampMs)
+        assertEquals(1_500_000.0, restored.runCoinsEarned, 0.01)
+        storage.reset()
+    }
 }
 

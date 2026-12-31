@@ -6,11 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundAndHapticsManager
 import com.example.data.AchievementDefinition
 import com.example.data.AnimalDefinition
+import com.example.data.BackgroundTheme
 import com.example.data.GameCatalog
 import com.example.data.GameMath
 import com.example.data.GameState
 import com.example.data.GameStorage
 import com.example.data.NumberFormatter
+import com.example.data.OfflineRewardInfo
 import com.example.data.UpgradeDefinition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.random.Random
 
 enum class GameTab(val labelRu: String) {
     PLAY("Игра"),
@@ -32,7 +36,22 @@ data class FloatingCoinText(
     val text: String,
     val offsetXFraction: Float,
     val offsetYFraction: Float,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val isCrit: Boolean = false
+)
+
+enum class GoldenBonusType {
+    COIN_BURST,
+    DOUBLE_BOOST
+}
+
+data class GoldenBonusOrb(
+    val id: Long,
+    val type: GoldenBonusType,
+    val startYFraction: Float,
+    val spawnTimeMs: Long,
+    val durationMs: Long = 9_500L,
+    val fromLeft: Boolean = true
 )
 
 data class BannerNotice(
@@ -58,9 +77,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _banner = MutableStateFlow<BannerNotice?>(null)
     val banner: StateFlow<BannerNotice?> = _banner.asStateFlow()
 
+    private val _comboMeter = MutableStateFlow(0f)
+    val comboMeter: StateFlow<Float> = _comboMeter.asStateFlow()
+
+    private val _boostRemainingSeconds = MutableStateFlow(0)
+    val boostRemainingSeconds: StateFlow<Int> = _boostRemainingSeconds.asStateFlow()
+
+    private val _activeGoldenBonus = MutableStateFlow<GoldenBonusOrb?>(null)
+    val activeGoldenBonus: StateFlow<GoldenBonusOrb?> = _activeGoldenBonus.asStateFlow()
+
+    private val _offlineReward = MutableStateFlow<OfflineRewardInfo?>(null)
+    val offlineReward: StateFlow<OfflineRewardInfo?> = _offlineReward.asStateFlow()
+
     private var lastPopupId = 0L
     private var lastBannerId = 0L
+    private var lastOrbId = 0L
     private var lastSaveMs = 0L
+    private var lastTapMs = 0L
+    private var boostEndTimeMs = 0L
+    private var nextBonusSpawnMs = 0L
     private val notifiedReadyAchievements = mutableSetOf<String>()
 
     init {
@@ -70,24 +105,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 notifiedReadyAchievements.add(ach.id)
             }
         }
+        val now = System.currentTimeMillis()
+        checkOfflineReward(now)
+        scheduleNextGoldenBonus(now, minSec = 32, maxSec = 48)
         audio.setMusicEnabled(initial.settings.musicEnabled)
-        startPassiveIncomeLoop()
+        startGameLoop()
     }
 
-    private fun startPassiveIncomeLoop() {
+    private fun startGameLoop() {
         viewModelScope.launch {
             var tickCount = 0
             while (true) {
                 delay(200L)
                 tickCount++
+                val now = System.currentTimeMillis()
+
+                // Boost countdown
+                val boostLeft = ((boostEndTimeMs - now) / 1000L).toInt().coerceAtLeast(0)
+                if (boostLeft != _boostRemainingSeconds.value) {
+                    _boostRemainingSeconds.value = boostLeft
+                }
+                val boostMult = if (boostLeft > 0) 2.0 else 1.0
+
+                // Passive income tick
                 val current = _state.value
-                val cps = GameMath.coinsPerSecond(current)
+                val cps = GameMath.coinsPerSecond(current, boostMult)
                 if (cps > 0.0) {
                     val delta = cps * 0.2
                     _state.update { s ->
                         s.copy(
                             coins = s.coins + delta,
-                            totalCoinsEarned = s.totalCoinsEarned + delta
+                            totalCoinsEarned = s.totalCoinsEarned + delta,
+                            runCoinsEarned = s.runCoinsEarned + delta
                         )
                     }
                     checkNewAchievementNotifications(_state.value)
@@ -95,15 +144,41 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         saveNow()
                     }
                 }
+
+                // Combo meter decay after short pause
+                val idleMs = now - lastTapMs
+                val curCombo = _comboMeter.value
+                if (curCombo > 0f && idleMs > 550L) {
+                    val decay = if (idleMs > 1_400L) 0.065f else 0.025f
+                    _comboMeter.value = (curCombo - decay).coerceAtLeast(0f)
+                }
+
+                // Golden Bonus orb lifecycle
+                val orb = _activeGoldenBonus.value
+                if (orb != null && now - orb.spawnTimeMs >= orb.durationMs) {
+                    _activeGoldenBonus.value = null
+                    scheduleNextGoldenBonus(now, minSec = 45, maxSec = 70)
+                } else if (orb == null && _currentTab.value == GameTab.PLAY && now >= nextBonusSpawnMs) {
+                    val type = if (Random.nextFloat() < 0.45f) GoldenBonusType.DOUBLE_BOOST else GoldenBonusType.COIN_BURST
+                    _activeGoldenBonus.value = GoldenBonusOrb(
+                        id = ++lastOrbId,
+                        type = type,
+                        startYFraction = 0.24f + Random.nextFloat() * 0.34f,
+                        spawnTimeMs = now,
+                        durationMs = 9_500L,
+                        fromLeft = Random.nextBoolean()
+                    )
+                }
+
                 // Prune expired floating coin labels
-                val now = System.currentTimeMillis()
                 val activePopups = _floatingCoins.value
                 if (activePopups.isNotEmpty()) {
-                    val filtered = activePopups.filter { now - it.createdAtMs < 820L }
+                    val filtered = activePopups.filter { now - it.createdAtMs < 860L }
                     if (filtered.size != activePopups.size) {
                         _floatingCoins.value = filtered
                     }
                 }
+
                 // Auto-clear banner after 2.6 seconds
                 val b = _banner.value
                 if (b != null && now - b.id > 2_600L) {
@@ -113,44 +188,143 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun scheduleNextGoldenBonus(nowMs: Long, minSec: Int, maxSec: Int) {
+        val waitSec = Random.nextInt(minSec, maxSec + 1)
+        nextBonusSpawnMs = nowMs + waitSec * 1_000L
+    }
+
+    private fun checkOfflineReward(nowMs: Long) {
+        if (_offlineReward.value != null) return
+        val reward = GameMath.computeOfflineEarnings(_state.value, nowMs)
+        if (reward != null) {
+            _offlineReward.value = reward
+        }
+    }
+
+    fun collectOfflineReward() {
+        val reward = _offlineReward.value ?: return
+        _offlineReward.value = null
+        val updated = _state.value.copy(
+            coins = _state.value.coins + reward.coinsEarned,
+            totalCoinsEarned = _state.value.totalCoinsEarned + reward.coinsEarned,
+            runCoinsEarned = _state.value.runCoinsEarned + reward.coinsEarned,
+            lastActiveTimestampMs = System.currentTimeMillis()
+        )
+        _state.value = updated
+        audio.playAchievement(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        showBanner(
+            title = "Оффлайн-доход собран!",
+            subtitle = "+${NumberFormatter.format(reward.coinsEarned)} монет",
+            isAchievement = true
+        )
+        checkNewAchievementNotifications(updated)
+        saveNow()
+    }
+
     fun selectTab(tab: GameTab) {
         _currentTab.value = tab
     }
 
+    fun activeBoostMultiplier(): Double =
+        if (_boostRemainingSeconds.value > 0) 2.0 else 1.0
+
     fun onAnimalTap(offsetXFraction: Float = 0.5f, offsetYFraction: Float = 0.42f) {
+        val now = System.currentTimeMillis()
+        lastTapMs = now
+
+        val newCombo = (_comboMeter.value + 0.085f).coerceAtMost(1f)
+        _comboMeter.value = newCombo
+        val comboMult = GameMath.comboMultiplier(newCombo)
+        val isCrit = Random.nextDouble() < GameMath.CRIT_CHANCE
+        val boostMult = activeBoostMultiplier()
+        val critMult = if (isCrit) GameMath.CRIT_MULTIPLIER else 1.0
+
         val current = _state.value
         val activeAnimal = GameCatalog.animalById(current.selectedAnimalId)
-        val gain = GameMath.coinsPerTap(current)
+        val gain = GameMath.coinsPerTap(current, boostMult) * comboMult * critMult
+
         val updated = current.copy(
             coins = current.coins + gain,
             totalCoinsEarned = current.totalCoinsEarned + gain,
+            runCoinsEarned = current.runCoinsEarned + gain,
             totalTaps = current.totalTaps + 1L
         )
         _state.value = updated
 
-        audio.playTap(
-            soundEnabled = updated.settings.soundEnabled,
-            vibrationEnabled = updated.settings.vibrationEnabled,
-            customSoundKey = activeAnimal.customSoundKey
-        )
+        if (isCrit) {
+            audio.playSuccess(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        } else {
+            audio.playTap(
+                soundEnabled = updated.settings.soundEnabled,
+                vibrationEnabled = updated.settings.vibrationEnabled,
+                customSoundKey = activeAnimal.customSoundKey
+            )
+        }
 
         if (updated.settings.animationsEnabled) {
-            val now = System.currentTimeMillis()
+            val label = if (isCrit) {
+                "КРИТ! +${NumberFormatter.format(gain)}"
+            } else {
+                "+${NumberFormatter.format(gain)}"
+            }
             val popup = FloatingCoinText(
                 id = ++lastPopupId,
-                text = "+${NumberFormatter.format(gain)}",
+                text = label,
                 offsetXFraction = offsetXFraction.coerceIn(0.18f, 0.82f),
                 offsetYFraction = offsetYFraction.coerceIn(0.20f, 0.72f),
-                createdAtMs = now
+                createdAtMs = now,
+                isCrit = isCrit
             )
             _floatingCoins.update { list -> (list + popup).takeLast(12) }
         }
 
         checkNewAchievementNotifications(updated)
 
-        val now = System.currentTimeMillis()
         if (now - lastSaveMs >= 1_200L) {
             saveNow()
+        }
+    }
+
+    fun collectGoldenBonus() {
+        val orb = _activeGoldenBonus.value ?: return
+        val now = System.currentTimeMillis()
+        _activeGoldenBonus.value = null
+        scheduleNextGoldenBonus(now, minSec = 45, maxSec = 75)
+
+        val current = _state.value
+        when (orb.type) {
+            GoldenBonusType.COIN_BURST -> {
+                val boostMult = activeBoostMultiplier()
+                val reward = max(
+                    100.0,
+                    GameMath.coinsPerTap(current, boostMult) * 30.0 +
+                        GameMath.coinsPerSecond(current, boostMult) * 20.0
+                )
+                val updated = current.copy(
+                    coins = current.coins + reward,
+                    totalCoinsEarned = current.totalCoinsEarned + reward,
+                    runCoinsEarned = current.runCoinsEarned + reward
+                )
+                _state.value = updated
+                audio.playAchievement(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+                showBanner(
+                    title = "Золотой бонус!",
+                    subtitle = "+${NumberFormatter.format(reward)} монет",
+                    isAchievement = true
+                )
+                checkNewAchievementNotifications(updated)
+                saveNow()
+            }
+            GoldenBonusType.DOUBLE_BOOST -> {
+                boostEndTimeMs = max(boostEndTimeMs, now) + 30_000L
+                _boostRemainingSeconds.value = ((boostEndTimeMs - now) / 1000L).toInt().coerceAtLeast(1)
+                audio.playAchievement(current.settings.soundEnabled, current.settings.vibrationEnabled)
+                showBanner(
+                    title = "Буст ×2 активирован!",
+                    subtitle = "Весь доход удвоен на 30 секунд",
+                    isAchievement = true
+                )
+            }
         }
     }
 
@@ -248,7 +422,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         showBanner(
             title = if (alreadyActive) "Уже открыто: ${secret.nameRu}" else "Секрет открыт: ${secret.nameRu}!",
-            subtitle = "+${NumberFormatter.format(secret.baseCoinsPerTap)} монет за клик",
+            subtitle = "+${NumberFormatter.format(secret.baseCoinsPerTap)}/клик • +${NumberFormatter.format(secret.baseCoinsPerSec)}/сек",
             isAchievement = true
         )
         _currentTab.value = GameTab.PLAY
@@ -279,6 +453,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val updated = current.copy(
             coins = current.coins + def.bonusCoins,
             totalCoinsEarned = current.totalCoinsEarned + def.bonusCoins,
+            runCoinsEarned = current.runCoinsEarned + def.bonusCoins,
             claimedAchievementIds = current.claimedAchievementIds + def.id
         )
         _state.value = updated
@@ -289,6 +464,91 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             isAchievement = true
         )
         checkNewAchievementNotifications(updated)
+        saveNow()
+    }
+
+    fun claimDailyReward() {
+        val current = _state.value
+        val today = GameMath.localEpochDay()
+        if (!GameMath.isDailyRewardAvailable(current, today)) return
+
+        val rewardDay = GameMath.nextDailyRewardDay(current, today)
+        val bonus = GameMath.dailyRewardCoins(rewardDay, current)
+        val updated = current.copy(
+            coins = current.coins + bonus,
+            totalCoinsEarned = current.totalCoinsEarned + bonus,
+            runCoinsEarned = current.runCoinsEarned + bonus,
+            dailyStreak = rewardDay,
+            lastDailyClaimDay = today
+        )
+        _state.value = updated
+        audio.playAchievement(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        showBanner(
+            title = "Ежедневный бонус: День $rewardDay!",
+            subtitle = "+${NumberFormatter.formatLong(bonus)} монет",
+            isAchievement = true
+        )
+        checkNewAchievementNotifications(updated)
+        saveNow()
+    }
+
+    fun performPrestige(): Boolean {
+        val current = _state.value
+        if (!GameMath.canPrestige(current)) return false
+        val gainedStars = GameMath.pendingPrestigeStars(current)
+
+        val keptSecretIds = current.unlockedAnimalIds.filter { it >= 100 }.toSet()
+        val keptSecretLevels = current.animalLevels.filterKeys { it in keptSecretIds }
+
+        val updated = current.copy(
+            coins = 0.0,
+            runCoinsEarned = 0.0,
+            selectedAnimalId = 1,
+            unlockedAnimalIds = setOf(1) + keptSecretIds,
+            animalLevels = mapOf(1 to 1) + keptSecretLevels,
+            upgradeLevels = emptyMap(),
+            prestigeStars = current.prestigeStars + gainedStars,
+            prestigeCount = current.prestigeCount + 1
+        )
+        _state.value = updated
+        _comboMeter.value = 0f
+        boostEndTimeMs = 0L
+        _boostRemainingSeconds.value = 0
+        audio.playAchievement(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        showBanner(
+            title = "Перерождение завершено!",
+            subtitle = "+$gainedStars ⭐ навсегда (+${gainedStars * 25}% к доходу)",
+            isAchievement = true
+        )
+        _currentTab.value = GameTab.PLAY
+        saveNow()
+        return true
+    }
+
+    fun unlockOrSelectBackground(theme: BackgroundTheme) {
+        val current = _state.value
+        if (theme.id in current.unlockedBackgroundIds) {
+            if (current.selectedBackgroundId != theme.id) {
+                val updated = current.copy(selectedBackgroundId = theme.id)
+                _state.value = updated
+                audio.playTap(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+                saveNow()
+            }
+            return
+        }
+        if (current.coins < theme.cost) return
+        val updated = current.copy(
+            coins = (current.coins - theme.cost).coerceAtLeast(0.0),
+            unlockedBackgroundIds = current.unlockedBackgroundIds + theme.id,
+            selectedBackgroundId = theme.id
+        )
+        _state.value = updated
+        audio.playSuccess(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        showBanner(
+            title = "Фон открыт: ${theme.nameRu}",
+            subtitle = "Арена обновлена!",
+            isAchievement = false
+        )
         saveNow()
     }
 
@@ -329,6 +589,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun resetProgress() {
         notifiedReadyAchievements.clear()
         _floatingCoins.value = emptyList()
+        _activeGoldenBonus.value = null
+        _offlineReward.value = null
+        _comboMeter.value = 0f
+        boostEndTimeMs = 0L
+        _boostRemainingSeconds.value = 0
         val fresh = storage.reset()
         audio.setMusicEnabled(fresh.settings.musicEnabled)
         _state.value = fresh
@@ -341,8 +606,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveNow() {
-        storage.save(_state.value)
-        lastSaveMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        val stamped = _state.value.copy(lastActiveTimestampMs = now)
+        _state.value = stamped
+        storage.save(stamped)
+        lastSaveMs = now
     }
 
     fun onAppPaused() {
@@ -351,6 +619,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResumed() {
+        val now = System.currentTimeMillis()
+        checkOfflineReward(now)
         audio.setMusicEnabled(_state.value.settings.musicEnabled)
     }
 

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -13,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +33,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,16 +86,24 @@ import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceStroke
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletAccent
 import com.example.viewmodel.FloatingCoinText
+import com.example.viewmodel.GoldenBonusOrb
+import com.example.viewmodel.GoldenBonusType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun MainPlayScreen(
     state: GameState,
     floatingCoins: List<FloatingCoinText>,
+    comboMeter: Float,
+    boostRemainingSeconds: Int,
+    activeGoldenBonus: GoldenBonusOrb?,
     onTapAnimal: (Float, Float) -> Unit,
+    onCollectGoldenBonus: () -> Unit,
     onUnlockNextAnimal: () -> Unit,
     onLevelUpCurrent: (AnimalDefinition) -> Unit,
     onOpenShop: () -> Unit,
@@ -103,6 +116,7 @@ fun MainPlayScreen(
     val canLevelUp = !isMaxLevel && state.coins >= levelUpCost
     val nextAnimal = GameMath.nextLockedAnimal(state)
     val animationsOn = state.settings.animationsEnabled
+    val comboMult = GameMath.comboMultiplier(comboMeter)
 
     val tapScale = remember { Animatable(1f) }
     val ringProgress = remember { Animatable(1f) }
@@ -128,11 +142,10 @@ fun MainPlayScreen(
         label = "aura_scale"
     )
 
-    // Frame clock for smooth floating coin popups when active
     var frameNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(floatingCoins.isNotEmpty(), animationsOn) {
-        if (animationsOn && floatingCoins.isNotEmpty()) {
-            while (floatingCoins.isNotEmpty()) {
+    LaunchedEffect(floatingCoins.isNotEmpty(), activeGoldenBonus != null, animationsOn) {
+        if (floatingCoins.isNotEmpty() || activeGoldenBonus != null) {
+            while (floatingCoins.isNotEmpty() || activeGoldenBonus != null) {
                 frameNowMs = System.currentTimeMillis()
                 delay(16L)
             }
@@ -147,7 +160,7 @@ fun MainPlayScreen(
             .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Animal Identity Card: Name, Rank & Level
+        // Animal Identity Card: Name, Rank, Level, Prestige Stars
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -185,15 +198,31 @@ fun MainPlayScreen(
                     )
                 }
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = if (isMaxLevel) "Уровень $level (МАКС.)" else "Уровень $level из ${animal.maxLevel}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    modifier = Modifier.testTag("current_animal_level")
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isMaxLevel) "Уровень $level (МАКС.)" else "Уровень $level из ${animal.maxLevel}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        modifier = Modifier.testTag("current_animal_level")
+                    )
+                    if (state.prestigeStars > 0L) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = CoinGoldBright,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "${state.prestigeStars}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CoinGoldBright
+                        )
+                    }
+                }
             }
 
-            // Quick level-up button right on main screen
             Button(
                 onClick = { onLevelUpCurrent(animal) },
                 enabled = canLevelUp,
@@ -222,12 +251,92 @@ fun MainPlayScreen(
             }
         }
 
+        // Combo Energy Bar + Active 2x Boost Badge
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Combo meter pill
+            val comboColor = when (comboMult) {
+                5 -> Color(0xFFFF4D2E)
+                4 -> Color(0xFFFF9800)
+                3 -> CoinGold
+                2 -> EmeraldAccent
+                else -> SurfaceStroke
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(SurfaceCard.copy(alpha = 0.78f))
+                    .border(
+                        1.dp,
+                        if (comboMult > 1) comboColor.copy(alpha = 0.7f) else SurfaceStroke,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("combo_meter_bar"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LocalFireDepartment,
+                    contentDescription = null,
+                    tint = if (comboMult > 1) comboColor else TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                LinearProgressIndicator(
+                    progress = { comboMeter.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = if (comboMult > 1) comboColor else CoinGold.copy(alpha = 0.6f),
+                    trackColor = ObsidianBg
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "×$comboMult",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = if (comboMult > 1) comboColor else TextSecondary
+                )
+            }
+
+            // Active x2 Boost countdown badge
+            AnimatedVisibility(visible = boostRemainingSeconds > 0) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CoinGold.copy(alpha = 0.22f))
+                        .border(1.dp, CoinGoldBright, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("active_boost_badge"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = CoinGoldBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "×2 • ${boostRemainingSeconds}с",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                        color = CoinGoldBright
+                    )
+                }
+            }
+        }
+
         // Giant Central Interactive Animal Arena
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 4.dp)
                 .testTag("animal_tap_area")
                 .pointerInput(animal.id, animationsOn) {
                     detectTapGestures { offset ->
@@ -258,6 +367,8 @@ fun MainPlayScreen(
             contentAlignment = Alignment.Center
         ) {
             val stageSide = minOf(maxWidth, maxHeight)
+            val arenaW = maxWidth
+            val arenaH = maxHeight
             val effectiveFloatY = if (animationsOn) idleFloat else 0f
             val effectiveAuraScale = if (animationsOn) auraPulse else 1f
             val ringT = ringProgress.value
@@ -266,13 +377,13 @@ fun MainPlayScreen(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val baseRadius = (size.minDimension * 0.44f) * effectiveAuraScale
+                val ringColor = if (comboMult >= 4) Color(0xFFFF9800) else animal.auraColor
 
-                // Soft aura glow behind the animal matching its real PNG aura
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            animal.auraColor.copy(alpha = 0.28f),
-                            animal.auraColor.copy(alpha = 0.10f),
+                            ringColor.copy(alpha = if (comboMult >= 3) 0.34f else 0.25f),
+                            ringColor.copy(alpha = 0.09f),
                             Color.Transparent
                         ),
                         center = center,
@@ -282,15 +393,13 @@ fun MainPlayScreen(
                     center = center
                 )
 
-                // Subtle neon arena ring
                 drawCircle(
-                    color = animal.auraColor.copy(alpha = 0.22f),
+                    color = ringColor.copy(alpha = if (comboMult >= 3) 0.42f else 0.22f),
                     radius = size.minDimension * 0.40f,
                     center = center,
-                    style = Stroke(width = 2.dp.toPx())
+                    style = Stroke(width = if (comboMult >= 3) 3.dp.toPx() else 2.dp.toPx())
                 )
 
-                // Expanding shockwave ring on tap
                 if (animationsOn && ringT < 1f) {
                     val expandRadius = size.minDimension * (0.28f + ringT * 0.22f)
                     drawCircle(
@@ -302,7 +411,7 @@ fun MainPlayScreen(
                 }
             }
 
-            // Original animal PNG (or crisp framed secret image — untouched appearance!)
+            // Original animal PNG (or framed secret image)
             if (animalBitmap != null) {
                 if (animal.isSecret) {
                     Box(
@@ -335,38 +444,86 @@ fun MainPlayScreen(
                 }
             }
 
-            // Floating earned coin popups above the animal
-            if (animationsOn) {
-                floatingCoins.forEach { popup ->
-                    val elapsed = (frameNowMs - popup.createdAtMs).coerceIn(0L, 820L)
-                    val p = elapsed / 820f
-                    val alpha = (1f - p * p).coerceIn(0f, 1f)
-                    val risePx = (-110f * p).roundToInt()
-                    val xPx = ((popup.offsetXFraction - 0.5f) * stageSide.value * 1.4f).roundToInt()
-                    val yPx = ((popup.offsetYFraction - 0.5f) * stageSide.value * 1.1f).roundToInt() + risePx
+            // Drifting Golden Bonus Orb
+            if (activeGoldenBonus != null) {
+                val p = ((frameNowMs - activeGoldenBonus.spawnTimeMs).toFloat() / activeGoldenBonus.durationMs.toFloat())
+                    .coerceIn(0f, 1f)
+                val xFrac = if (activeGoldenBonus.fromLeft) -0.42f + p * 0.84f else 0.42f - p * 0.84f
+                val bob = sin(p * 12.0).toFloat() * 18f
+                val xPx = (xFrac * arenaW.value * 2.2f).roundToInt()
+                val yPx = (((activeGoldenBonus.startYFraction - 0.5f) * arenaH.value * 1.4f) + bob).roundToInt()
+                val orbColor = if (activeGoldenBonus.type == GoldenBonusType.DOUBLE_BOOST) VioletAccent else CoinGold
 
-                    Row(
-                        modifier = Modifier
-                            .offset { IntOffset(xPx, yPx) }
-                            .alpha(alpha)
-                            .scale(1f + (1f - p) * 0.22f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoinIcon(size = 18.dp)
-                        Spacer(Modifier.width(3.dp))
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(xPx, yPx) }
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(CoinGoldBright, orbColor)
+                            )
+                        )
+                        .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                        .clickable { onCollectGoldenBonus() }
+                        .testTag("golden_bonus_orb"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (activeGoldenBonus.type == GoldenBonusType.DOUBLE_BOOST) {
+                            Text(
+                                text = "×2",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp
+                                ),
+                                color = ObsidianBg
+                            )
+                        } else {
+                            CoinIcon(size = 24.dp)
+                        }
                         Text(
-                            text = popup.text,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 22.sp
-                            ),
-                            color = CoinGoldBright
+                            text = if (activeGoldenBonus.type == GoldenBonusType.DOUBLE_BOOST) "30с" else "БОНУС",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = ObsidianBg,
+                            lineHeight = 10.sp
                         )
                     }
                 }
             }
 
-            // Gentle tap hint at the bottom of the arena when starting
+            // Floating earned coin popups (including golden CRIT!)
+            if (animationsOn) {
+                floatingCoins.forEach { popup ->
+                    val elapsed = (frameNowMs - popup.createdAtMs).coerceIn(0L, 860L)
+                    val p = elapsed / 860f
+                    val alpha = (1f - p * p).coerceIn(0f, 1f)
+                    val risePx = (if (popup.isCrit) -145f else -110f) * p
+                    val xPx = ((popup.offsetXFraction - 0.5f) * stageSide.value * 1.4f).roundToInt()
+                    val yPx = ((popup.offsetYFraction - 0.5f) * stageSide.value * 1.1f).roundToInt() + risePx.roundToInt()
+
+                    Row(
+                        modifier = Modifier
+                            .offset { IntOffset(xPx, yPx) }
+                            .alpha(alpha)
+                            .scale(if (popup.isCrit) 1.25f + (1f - p) * 0.35f else 1f + (1f - p) * 0.22f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoinIcon(size = if (popup.isCrit) 22.dp else 18.dp)
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = popup.text,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (popup.isCrit) 24.sp else 21.sp
+                            ),
+                            color = if (popup.isCrit) Color(0xFFFFD600) else CoinGoldBright
+                        )
+                    }
+                }
+            }
+
             if (state.totalTaps < 15L) {
                 Surface(
                     color = ObsidianBg.copy(alpha = 0.72f),
@@ -377,7 +534,7 @@ fun MainPlayScreen(
                         .border(1.dp, CoinGold.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
                 ) {
                     Text(
-                        text = "Нажимайте на животное!",
+                        text = "Жмите быстрее для комбо ×5 и критов!",
                         style = MaterialTheme.typography.labelMedium,
                         color = CoinGoldBright,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -418,7 +575,7 @@ fun MainPlayScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Все 10 животных открыты! Выбирайте в магазине",
+                        text = "Все 10 животных открыты! Доступно перерождение!",
                         style = MaterialTheme.typography.labelLarge,
                         color = CoinGoldBright,
                         maxLines = 1,

@@ -1,8 +1,10 @@
 package com.example.data
 
 import androidx.compose.ui.graphics.Color
+import java.util.Calendar
 import kotlin.math.pow
 import kotlin.math.roundToLong
+import kotlin.math.sqrt
 
 data class AnimalDefinition(
     val id: Int,
@@ -55,6 +57,37 @@ data class AchievementDefinition(
     val bonusCoins: Long
 )
 
+enum class BackgroundStyle {
+    NEON,
+    FOREST,
+    SAVANNA,
+    OCEAN,
+    COSMOS
+}
+
+data class BackgroundTheme(
+    val id: String,
+    val nameRu: String,
+    val descriptionRu: String,
+    val cost: Long,
+    val topColor: Color,
+    val midColor: Color,
+    val bottomColor: Color,
+    val accentColor: Color,
+    val style: BackgroundStyle
+)
+
+data class DailyRewardDay(
+    val day: Int,
+    val baseCoins: Long,
+    val isGrand: Boolean = false
+)
+
+data class OfflineRewardInfo(
+    val secondsAway: Long,
+    val coinsEarned: Double
+)
+
 data class GameSettings(
     val soundEnabled: Boolean = true,
     val musicEnabled: Boolean = false,
@@ -65,6 +98,7 @@ data class GameSettings(
 data class GameState(
     val coins: Double = 0.0,
     val totalCoinsEarned: Double = 0.0,
+    val runCoinsEarned: Double = 0.0,
     val totalTaps: Long = 0L,
     val selectedAnimalId: Int = 1,
     val unlockedAnimalIds: Set<Int> = setOf(1),
@@ -72,6 +106,13 @@ data class GameState(
     val upgradeLevels: Map<String, Int> = emptyMap(),
     val claimedAchievementIds: Set<String> = emptySet(),
     val activatedCodes: Set<String> = emptySet(),
+    val prestigeStars: Long = 0L,
+    val prestigeCount: Int = 0,
+    val dailyStreak: Int = 0,
+    val lastDailyClaimDay: Long = 0L,
+    val selectedBackgroundId: String = "obsidian",
+    val unlockedBackgroundIds: Set<String> = setOf("obsidian"),
+    val lastActiveTimestampMs: Long = 0L,
     val settings: GameSettings = GameSettings()
 ) {
     fun levelOf(animalId: Int): Int = animalLevels[animalId] ?: 1
@@ -323,9 +364,78 @@ object GameCatalog {
         )
     )
 
+    val backgrounds: List<BackgroundTheme> = listOf(
+        BackgroundTheme(
+            id = "obsidian",
+            nameRu = "Неон",
+            descriptionRu = "Классическая тёмная арена",
+            cost = 0L,
+            topColor = Color(0xFF101524),
+            midColor = Color(0xFF0B0E17),
+            bottomColor = Color(0xFF090B12),
+            accentColor = Color(0xFFFFC107),
+            style = BackgroundStyle.NEON
+        ),
+        BackgroundTheme(
+            id = "forest",
+            nameRu = "Ночной лес",
+            descriptionRu = "Изумрудные сумерки и светлячки",
+            cost = 2_500L,
+            topColor = Color(0xFF0B251C),
+            midColor = Color(0xFF071A14),
+            bottomColor = Color(0xFF040F0B),
+            accentColor = Color(0xFF10E584),
+            style = BackgroundStyle.FOREST
+        ),
+        BackgroundTheme(
+            id = "savanna",
+            nameRu = "Саванна",
+            descriptionRu = "Золотой закат и тёплая пыльца",
+            cost = 15_000L,
+            topColor = Color(0xFF351A10),
+            midColor = Color(0xFF21100B),
+            bottomColor = Color(0xFF120906),
+            accentColor = Color(0xFFFF9800),
+            style = BackgroundStyle.SAVANNA
+        ),
+        BackgroundTheme(
+            id = "ocean",
+            nameRu = "Океан",
+            descriptionRu = "Глубинный сапфир и пузырьки",
+            cost = 60_000L,
+            topColor = Color(0xFF0B2239),
+            midColor = Color(0xFF061626),
+            bottomColor = Color(0xFF030C17),
+            accentColor = Color(0xFF38BDF8),
+            style = BackgroundStyle.OCEAN
+        ),
+        BackgroundTheme(
+            id = "cosmos",
+            nameRu = "Космос",
+            descriptionRu = "Галактика со звёздной пылью",
+            cost = 200_000L,
+            topColor = Color(0xFF22113B),
+            midColor = Color(0xFF130924),
+            bottomColor = Color(0xFF080412),
+            accentColor = Color(0xFFE879F9),
+            style = BackgroundStyle.COSMOS
+        )
+    )
+
+    val dailyRewards: List<DailyRewardDay> = listOf(
+        DailyRewardDay(1, 250L),
+        DailyRewardDay(2, 600L),
+        DailyRewardDay(3, 1_200L),
+        DailyRewardDay(4, 2_500L),
+        DailyRewardDay(5, 5_000L),
+        DailyRewardDay(6, 10_000L),
+        DailyRewardDay(7, 25_000L, isGrand = true)
+    )
+
     val allAnimals: List<AnimalDefinition> = animals + secretAnimals
 
     fun animalById(id: Int): AnimalDefinition = allAnimals.firstOrNull { it.id == id } ?: animals.first()
+    fun backgroundById(id: String): BackgroundTheme = backgrounds.firstOrNull { it.id == id } ?: backgrounds.first()
     fun secretByCode(rawCode: String): AnimalDefinition? {
         val normalized = rawCode.trim().lowercase()
         if (normalized.isEmpty()) return null
@@ -334,6 +444,14 @@ object GameCatalog {
 }
 
 object GameMath {
+    const val OFFLINE_MIN_SECONDS = 60L
+    const val OFFLINE_MAX_SECONDS = 8L * 3600L
+    const val OFFLINE_EFFICIENCY = 0.50
+    const val CRIT_CHANCE = 0.08
+    const val CRIT_MULTIPLIER = 10.0
+    const val PRESTIGE_COIN_THRESHOLD = 1_000_000.0
+    const val PRESTIGE_STAR_BONUS = 0.25
+
     fun animalLevelUpCost(animal: AnimalDefinition, currentLevel: Int): Long {
         if (currentLevel >= animal.maxLevel) return Long.MAX_VALUE
         val raw = animal.baseLevelCost * animal.levelCostFactor.pow((currentLevel - 1).coerceAtLeast(0))
@@ -346,9 +464,12 @@ object GameMath {
         return raw.roundToLong().coerceAtLeast(1L)
     }
 
+    fun prestigeMultiplier(state: GameState): Double =
+        1.0 + state.prestigeStars * PRESTIGE_STAR_BONUS
+
     fun globalMultiplier(state: GameState): Double {
         val lvl = state.upgradeLevel("global_multiplier")
-        return 1.0 + lvl * 0.20
+        return (1.0 + lvl * 0.20) * prestigeMultiplier(state)
     }
 
     fun animalStrengthMultiplier(state: GameState): Double {
@@ -356,16 +477,16 @@ object GameMath {
         return 1.0 + lvl * 0.15
     }
 
-    fun coinsPerTap(state: GameState): Double {
+    fun coinsPerTap(state: GameState, boostMultiplier: Double = 1.0): Double {
         val animal = GameCatalog.animalById(state.selectedAnimalId)
         val animalLevel = state.levelOf(animal.id)
         val levelMult = 1.0 + (animalLevel - 1) * 0.28
         val tapBonus = state.upgradeLevel("tap_boost") * 2.0
         val animalPower = animal.baseCoinsPerTap * levelMult * animalStrengthMultiplier(state)
-        return (animalPower + tapBonus) * globalMultiplier(state)
+        return (animalPower + tapBonus) * globalMultiplier(state) * boostMultiplier
     }
 
-    fun coinsPerSecond(state: GameState): Double {
+    fun coinsPerSecond(state: GameState, boostMultiplier: Double = 1.0): Double {
         val animalStrength = animalStrengthMultiplier(state)
         val fromAnimals = state.unlockedAnimalIds.sumOf { id ->
             val animal = GameCatalog.animalById(id)
@@ -374,7 +495,7 @@ object GameMath {
             animal.baseCoinsPerSec * levelMult * animalStrength
         }
         val autoBonus = state.upgradeLevel("auto_income") * 2.0
-        return (fromAnimals + autoBonus) * globalMultiplier(state)
+        return (fromAnimals + autoBonus) * globalMultiplier(state) * boostMultiplier
     }
 
     fun animalEffectiveTap(animal: AnimalDefinition, state: GameState): Double {
@@ -389,6 +510,25 @@ object GameMath {
         val level = state.levelOf(animal.id)
         val levelMult = 1.0 + (level - 1) * 0.22
         return animal.baseCoinsPerSec * levelMult * animalStrengthMultiplier(state) * globalMultiplier(state)
+    }
+
+    fun comboMultiplier(meter: Float): Int = when {
+        meter >= 0.92f -> 5
+        meter >= 0.72f -> 4
+        meter >= 0.48f -> 3
+        meter >= 0.24f -> 2
+        else -> 1
+    }
+
+    fun canPrestige(state: GameState): Boolean {
+        val allStandardUnlocked = state.unlockedAnimalIds.count { it in 1..10 } >= GameCatalog.animals.size
+        return allStandardUnlocked || state.runCoinsEarned >= PRESTIGE_COIN_THRESHOLD
+    }
+
+    fun pendingPrestigeStars(state: GameState): Long {
+        if (!canPrestige(state)) return 0L
+        val fromCoins = sqrt((state.runCoinsEarned.coerceAtLeast(0.0)) / 250_000.0).toLong()
+        return fromCoins.coerceAtLeast(1L)
     }
 
     fun nextLockedAnimal(state: GameState): AnimalDefinition? =
@@ -407,6 +547,53 @@ object GameMath {
 
     fun claimableAchievementsCount(state: GameState): Int =
         GameCatalog.achievements.count { isAchievementReady(it, state) }
+
+    fun localEpochDay(nowMs: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR)
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        return year.toLong() * 1000L + dayOfYear.toLong()
+    }
+
+    fun isConsecutiveDay(lastDay: Long, todayDay: Long): Boolean {
+        if (lastDay <= 0L) return false
+        if (todayDay == lastDay + 1L) return true
+        // Handle year rollover (e.g. Dec 31 -> Jan 1)
+        val lastYear = lastDay / 1000L
+        val todayYear = todayDay / 1000L
+        val todayDoy = todayDay % 1000L
+        return todayYear == lastYear + 1L && todayDoy == 1L
+    }
+
+    fun isDailyRewardAvailable(state: GameState, todayDay: Long = localEpochDay()): Boolean =
+        state.lastDailyClaimDay != todayDay
+
+    fun nextDailyRewardDay(state: GameState, todayDay: Long = localEpochDay()): Int {
+        if (state.lastDailyClaimDay == todayDay) {
+            return state.dailyStreak.coerceIn(1, 7)
+        }
+        return if (isConsecutiveDay(state.lastDailyClaimDay, todayDay)) {
+            ((state.dailyStreak % 7) + 1)
+        } else {
+            1
+        }
+    }
+
+    fun dailyRewardCoins(day: Int, state: GameState): Long {
+        val def = GameCatalog.dailyRewards.firstOrNull { it.day == day } ?: GameCatalog.dailyRewards.first()
+        return (def.baseCoins * prestigeMultiplier(state)).roundToLong()
+    }
+
+    fun computeOfflineEarnings(state: GameState, nowMs: Long = System.currentTimeMillis()): OfflineRewardInfo? {
+        if (state.lastActiveTimestampMs <= 0L) return null
+        val elapsedSec = ((nowMs - state.lastActiveTimestampMs) / 1000L).coerceAtLeast(0L)
+        if (elapsedSec < OFFLINE_MIN_SECONDS) return null
+        val cappedSec = elapsedSec.coerceAtMost(OFFLINE_MAX_SECONDS)
+        val cps = coinsPerSecond(state)
+        if (cps <= 0.0) return null
+        val earned = cps * cappedSec * OFFLINE_EFFICIENCY
+        return if (earned >= 1.0) OfflineRewardInfo(cappedSec, earned) else null
+    }
 }
 
 object NumberFormatter {
@@ -426,6 +613,16 @@ object NumberFormatter {
     }
 
     fun formatLong(value: Long): String = format(value.toDouble())
+
+    fun formatDurationRu(totalSeconds: Long): String {
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        return when {
+            hours > 0 && minutes > 0 -> "$hours ч $minutes мин"
+            hours > 0 -> "$hours ч"
+            else -> "$minutes мин"
+        }
+    }
 
     private fun formatWithSpaces(value: Long): String {
         val s = value.toString()

@@ -60,6 +60,18 @@ class GameStorage(context: Context) {
                 }
             }
 
+            val unlockedBgs = mutableSetOf("obsidian")
+            val bgArr = json.optJSONArray("unlockedBackgroundIds")
+            if (bgArr != null) {
+                for (i in 0 until bgArr.length()) {
+                    unlockedBgs.add(bgArr.getString(i))
+                }
+            }
+
+            val selectedBg = json.optString("selectedBackgroundId", "obsidian").let {
+                if (it in unlockedBgs) it else "obsidian"
+            }
+
             val settingsObj = json.optJSONObject("settings")
             val settings = if (settingsObj != null) {
                 GameSettings(
@@ -76,9 +88,13 @@ class GameStorage(context: Context) {
                 if (it in unlocked) it else unlocked.minOrNull() ?: 1
             }
 
+            val totalEarned = json.optDouble("totalCoinsEarned", 0.0).coerceAtLeast(0.0)
+            val runEarned = json.optDouble("runCoinsEarned", totalEarned).coerceAtLeast(0.0)
+
             GameState(
                 coins = json.optDouble("coins", 0.0).coerceAtLeast(0.0),
-                totalCoinsEarned = json.optDouble("totalCoinsEarned", 0.0).coerceAtLeast(0.0),
+                totalCoinsEarned = totalEarned,
+                runCoinsEarned = runEarned,
                 totalTaps = json.optLong("totalTaps", 0L).coerceAtLeast(0L),
                 selectedAnimalId = selectedId,
                 unlockedAnimalIds = unlocked,
@@ -86,6 +102,13 @@ class GameStorage(context: Context) {
                 upgradeLevels = upgradeLevels,
                 claimedAchievementIds = claimed,
                 activatedCodes = activatedCodes,
+                prestigeStars = json.optLong("prestigeStars", 0L).coerceAtLeast(0L),
+                prestigeCount = json.optInt("prestigeCount", 0).coerceAtLeast(0),
+                dailyStreak = json.optInt("dailyStreak", 0).coerceAtLeast(0),
+                lastDailyClaimDay = json.optLong("lastDailyClaimDay", 0L).coerceAtLeast(0L),
+                selectedBackgroundId = selectedBg,
+                unlockedBackgroundIds = unlockedBgs,
+                lastActiveTimestampMs = json.optLong("lastActiveTimestampMs", 0L).coerceAtLeast(0L),
                 settings = settings
             )
         }.getOrElse { GameState() }
@@ -95,6 +118,7 @@ class GameStorage(context: Context) {
         val json = JSONObject().apply {
             put("coins", state.coins)
             put("totalCoinsEarned", state.totalCoinsEarned)
+            put("runCoinsEarned", state.runCoinsEarned)
             put("totalTaps", state.totalTaps)
             put("selectedAnimalId", state.selectedAnimalId)
 
@@ -117,6 +141,16 @@ class GameStorage(context: Context) {
             put("activatedCodes", JSONArray().apply {
                 state.activatedCodes.sorted().forEach { put(it) }
             })
+
+            put("prestigeStars", state.prestigeStars)
+            put("prestigeCount", state.prestigeCount)
+            put("dailyStreak", state.dailyStreak)
+            put("lastDailyClaimDay", state.lastDailyClaimDay)
+            put("selectedBackgroundId", state.selectedBackgroundId)
+            put("unlockedBackgroundIds", JSONArray().apply {
+                state.unlockedBackgroundIds.sorted().forEach { put(it) }
+            })
+            put("lastActiveTimestampMs", state.lastActiveTimestampMs)
 
             put("settings", JSONObject().apply {
                 put("soundEnabled", state.settings.soundEnabled)

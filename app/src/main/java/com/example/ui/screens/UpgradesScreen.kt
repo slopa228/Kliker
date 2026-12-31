@@ -22,7 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -30,7 +32,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +74,7 @@ fun UpgradesScreen(
     state: GameState,
     onBuyUpgrade: (UpgradeDefinition) -> Unit,
     onLevelUpAnimal: (AnimalDefinition) -> Unit,
+    onPerformPrestige: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeAnimal = GameCatalog.animalById(state.selectedAnimalId)
@@ -74,6 +82,7 @@ fun UpgradesScreen(
     val animalMax = animalLevel >= activeAnimal.maxLevel
     val animalCost = GameMath.animalLevelUpCost(activeAnimal, animalLevel)
     val canLevelAnimal = !animalMax && state.coins >= animalCost
+    var showPrestigeDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -134,7 +143,158 @@ fun UpgradesScreen(
             )
         }
 
+        // Prestige (Rebirth) Card
+        item {
+            PrestigeCard(
+                state = state,
+                onRequestPrestige = { showPrestigeDialog = true }
+            )
+        }
+
         item { Spacer(Modifier.height(8.dp)) }
+    }
+
+    if (showPrestigeDialog) {
+        val gainStars = GameMath.pendingPrestigeStars(state)
+        AlertDialog(
+            onDismissRequest = { showPrestigeDialog = false },
+            containerColor = SurfaceCard,
+            title = {
+                Text(
+                    text = "Выполнить перерождение?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Вы получите +$gainStars ⭐ звёзд престижа (навсегда +${gainStars * 25}% ко всему доходу).\n\nСбросятся: монеты, обычные животные и улучшения. Сохранятся: звёзды, достижения, секретные коды, фоны и серия дней.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPrestigeDialog = false
+                        onPerformPrestige()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CoinGold,
+                        contentColor = ObsidianBg
+                    ),
+                    modifier = Modifier.testTag("confirm_prestige_btn")
+                ) {
+                    Text("Переродиться (+$gainStars ⭐)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPrestigeDialog = false }) {
+                    Text("Отмена", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PrestigeCard(
+    state: GameState,
+    onRequestPrestige: () -> Unit
+) {
+    val canPrestige = GameMath.canPrestige(state)
+    val gainStars = GameMath.pendingPrestigeStars(state)
+    val progress = (state.runCoinsEarned / GameMath.PRESTIGE_COIN_THRESHOLD).toFloat().coerceIn(0f, 1f)
+    val currentBonusPct = (state.prestigeStars * 25L)
+
+    Surface(
+        color = SurfaceCard,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (canPrestige) 1.5.dp else 1.dp,
+                color = if (canPrestige) CoinGold else VioletAccent.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .testTag("prestige_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CoinGold.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = CoinGoldBright,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Перерождение (Престиж)",
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp),
+                        color = CoinGoldBright
+                    )
+                    Text(
+                        text = "Звёзды: ${state.prestigeStars} (+$currentBonusPct% навсегда) • Сбросов: ${state.prestigeCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            LinearProgressIndicator(
+                progress = { if (canPrestige) 1f else progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = CoinGold,
+                trackColor = ObsidianBg
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (canPrestige) {
+                    "Готово! Можно получить +$gainStars ⭐ (+${gainStars * 25}% к доходу)"
+                } else {
+                    "Откройте 10 животных или заработайте ${NumberFormatter.format(state.runCoinsEarned)} / 1M монет"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (canPrestige) EmeraldAccent else TextSecondary
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Button(
+                onClick = onRequestPrestige,
+                enabled = canPrestige,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CoinGold,
+                    contentColor = ObsidianBg,
+                    disabledContainerColor = SurfaceStroke.copy(alpha = 0.55f),
+                    disabledContentColor = TextSecondary
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("prestige_button")
+            ) {
+                Text(
+                    text = if (canPrestige) "Переродиться (+$gainStars ⭐)" else "Перерождение пока недоступно",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
     }
 }
 

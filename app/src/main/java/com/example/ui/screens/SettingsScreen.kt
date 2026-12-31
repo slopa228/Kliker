@@ -15,11 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -41,14 +46,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.BackgroundTheme
 import com.example.data.GameCatalog
 import com.example.data.GameState
 import com.example.data.NumberFormatter
+import com.example.ui.components.CoinIcon
 import com.example.ui.components.SecretCodeCard
 import com.example.ui.theme.CoinGold
 import com.example.ui.theme.CyanAccent
@@ -70,6 +80,7 @@ fun SettingsScreen(
     onToggleAnimations: () -> Unit,
     onResetProgress: () -> Unit,
     onRedeemCode: (String) -> Boolean,
+    onSelectBackground: (BackgroundTheme) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -191,6 +202,14 @@ fun SettingsScreen(
             SecretCodeCard(onRedeemCode = onRedeemCode)
         }
 
+        // Biome background selector
+        item {
+            BackgroundsPickerCard(
+                state = state,
+                onSelectBackground = onSelectBackground
+            )
+        }
+
         // Quick Stats Summary Card
         item {
             Surface(
@@ -214,6 +233,10 @@ fun SettingsScreen(
                         "${state.unlockedAnimalIds.count { it in 1..10 }} / ${GameCatalog.animals.size}"
                     )
                     StatLine("Куплено улучшений и уровней", state.totalUpgradesBought().toString())
+                    StatLine(
+                        "Звёзды престижа",
+                        "${state.prestigeStars} (+${state.prestigeStars * 25L}%)"
+                    )
                     StatLine(
                         "Выполнено достижений",
                         "${state.claimedAchievementIds.size} / ${GameCatalog.achievements.size}"
@@ -383,5 +406,120 @@ private fun StatLine(label: String, value: String) {
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
             color = TextPrimary
         )
+    }
+}
+
+@Composable
+private fun BackgroundsPickerCard(
+    state: GameState,
+    onSelectBackground: (BackgroundTheme) -> Unit
+) {
+    Surface(
+        color = SurfaceCard,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SurfaceStroke, RoundedCornerShape(20.dp))
+            .testTag("backgrounds_picker_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = null,
+                    tint = CoinGold,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Фоны арены",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(GameCatalog.backgrounds, key = { it.id }) { theme ->
+                    val unlocked = theme.id in state.unlockedBackgroundIds
+                    val selected = state.selectedBackgroundId == theme.id
+                    val canAfford = !unlocked && state.coins >= theme.cost
+
+                    Surface(
+                        onClick = { if (unlocked || canAfford) onSelectBackground(theme) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = ObsidianBg,
+                        modifier = Modifier
+                            .width(122.dp)
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = when {
+                                    selected -> theme.accentColor
+                                    canAfford -> EmeraldAccent
+                                    else -> SurfaceStroke
+                                },
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .testTag("bg_option_${theme.id}")
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(theme.topColor, theme.midColor, theme.bottomColor)
+                                        )
+                                    )
+                                    .border(1.dp, theme.accentColor.copy(alpha = 0.4f), RoundedCornerShape(11.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Выбрано",
+                                        tint = theme.accentColor,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                } else if (!unlocked) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Закрыто",
+                                        tint = TextPrimary.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = theme.nameRu,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (unlocked) {
+                                Text(
+                                    text = if (selected) "Активен" else "Выбрать",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) theme.accentColor else TextSecondary
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CoinIcon(size = 11.dp)
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = NumberFormatter.formatLong(theme.cost),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (canAfford) EmeraldAccent else TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
