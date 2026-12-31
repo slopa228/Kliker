@@ -48,6 +48,7 @@ import com.example.data.GameMath
 import com.example.data.GameState
 import com.example.data.NumberFormatter
 import com.example.ui.components.CoinIcon
+import com.example.ui.components.SecretCodeCard
 import com.example.ui.rememberAnimalImage
 import com.example.ui.theme.CoinGold
 import com.example.ui.theme.CoinGoldBright
@@ -64,8 +65,12 @@ fun ShopScreen(
     state: GameState,
     onUnlockOrSelect: (AnimalDefinition) -> Unit,
     onLevelUp: (AnimalDefinition) -> Unit,
+    onRedeemCode: (String) -> Boolean,
     modifier: Modifier = Modifier
 ) {
+    val standardUnlockedCount = state.unlockedAnimalIds.count { it in 1..10 }
+    val unlockedSecrets = GameCatalog.secretAnimals.filter { it.id in state.unlockedAnimalIds }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -81,9 +86,53 @@ fun ShopScreen(
                     color = TextPrimary
                 )
                 Text(
-                    text = "Открыто: ${state.unlockedAnimalIds.size} из ${GameCatalog.animals.size}",
+                    text = "Открыто: $standardUnlockedCount из ${GameCatalog.animals.size}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
+                )
+            }
+        }
+
+        item {
+            SecretCodeCard(onRedeemCode = onRedeemCode)
+        }
+
+        if (unlockedSecrets.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Секретные персонажи",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = EmeraldAccent,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            items(unlockedSecrets, key = { it.id }) { secret ->
+                val selected = state.selectedAnimalId == secret.id
+                val level = state.levelOf(secret.id)
+                val isMaxLevel = level >= secret.maxLevel
+                val levelCost = GameMath.animalLevelUpCost(secret, level)
+                val canAffordLevel = !isMaxLevel && state.coins >= levelCost
+                AnimalShopCard(
+                    animal = secret,
+                    unlocked = true,
+                    selected = selected,
+                    level = level,
+                    isMaxLevel = isMaxLevel,
+                    levelCost = levelCost,
+                    effTap = GameMath.animalEffectiveTap(secret, state),
+                    effSec = GameMath.animalEffectiveSec(secret, state),
+                    canAffordUnlock = false,
+                    canAffordLevel = canAffordLevel,
+                    onPrimaryAction = { onUnlockOrSelect(secret) },
+                    onLevelUp = { onLevelUp(secret) }
+                )
+            }
+            item {
+                Text(
+                    text = "Обычные животные",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = TextSecondary,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
         }
@@ -196,7 +245,7 @@ private fun AnimalShopCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "${animal.id}. ${animal.nameRu}",
+                        text = if (animal.isSecret) animal.nameRu else "${animal.id}. ${animal.nameRu}",
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp),
                         color = if (unlocked || canAffordUnlock) TextPrimary else TextSecondary,
                         maxLines = 1,
@@ -227,7 +276,10 @@ private fun AnimalShopCard(
                 )
 
                 Text(
-                    text = if (animal.baseCoinsPerSec > 0.0) {
+                    text = if (animal.isSecret) {
+                        val soundSuffix = if (animal.customSoundKey != null) " • звук" else ""
+                        "Пассив: +${NumberFormatter.format(effSec)}/сек$soundSuffix"
+                    } else if (animal.baseCoinsPerSec > 0.0) {
                         if (unlocked) "Пассив: +${NumberFormatter.format(effSec)}/сек"
                         else "Пассив: +${NumberFormatter.format(animal.baseCoinsPerSec)}/сек"
                     } else {

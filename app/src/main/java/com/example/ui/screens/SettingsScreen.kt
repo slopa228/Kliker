@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.GameCatalog
 import com.example.data.GameState
 import com.example.data.NumberFormatter
+import com.example.ui.components.SecretCodeCard
 import com.example.ui.theme.CoinGold
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DangerRed
@@ -68,6 +69,7 @@ fun SettingsScreen(
     onToggleVibration: () -> Unit,
     onToggleAnimations: () -> Unit,
     onResetProgress: () -> Unit,
+    onRedeemCode: (String) -> Boolean,
     modifier: Modifier = Modifier
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -184,6 +186,11 @@ fun SettingsScreen(
             )
         }
 
+        // Secret promo code input
+        item {
+            SecretCodeCard(onRedeemCode = onRedeemCode)
+        }
+
         // Quick Stats Summary Card
         item {
             Surface(
@@ -202,7 +209,10 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     StatLine("Всего нажатий", NumberFormatter.formatLong(state.totalTaps))
                     StatLine("Заработано монет", NumberFormatter.format(state.totalCoinsEarned))
-                    StatLine("Открыто животных", "${state.unlockedAnimalIds.size} / ${GameCatalog.animals.size}")
+                    StatLine(
+                        "Открыто животных",
+                        "${state.unlockedAnimalIds.count { it in 1..10 }} / ${GameCatalog.animals.size}"
+                    )
                     StatLine("Куплено улучшений и уровней", state.totalUpgradesBought().toString())
                     StatLine(
                         "Выполнено достижений",

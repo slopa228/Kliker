@@ -119,6 +119,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAnimalTap(offsetXFraction: Float = 0.5f, offsetYFraction: Float = 0.42f) {
         val current = _state.value
+        val activeAnimal = GameCatalog.animalById(current.selectedAnimalId)
         val gain = GameMath.coinsPerTap(current)
         val updated = current.copy(
             coins = current.coins + gain,
@@ -127,7 +128,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         )
         _state.value = updated
 
-        audio.playTap(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        audio.playTap(
+            soundEnabled = updated.settings.soundEnabled,
+            vibrationEnabled = updated.settings.vibrationEnabled,
+            customSoundKey = activeAnimal.customSoundKey
+        )
 
         if (updated.settings.animationsEnabled) {
             val now = System.currentTimeMillis()
@@ -208,6 +213,46 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         )
         checkNewAchievementNotifications(updated)
         saveNow()
+    }
+
+    fun redeemCode(rawCode: String): Boolean {
+        val trimmed = rawCode.trim()
+        val secret = GameCatalog.secretByCode(trimmed)
+        if (secret == null) {
+            showBanner(
+                title = "Неверный код",
+                subtitle = "Проверьте правильность ввода кода",
+                isAchievement = false
+            )
+            return false
+        }
+
+        val current = _state.value
+        val codeKey = secret.secretCode!!.lowercase()
+        val alreadyActive = codeKey in current.activatedCodes && secret.id in current.unlockedAnimalIds
+
+        val updated = current.copy(
+            unlockedAnimalIds = current.unlockedAnimalIds + secret.id,
+            animalLevels = current.animalLevels + (secret.id to (current.animalLevels[secret.id] ?: 1)),
+            selectedAnimalId = secret.id,
+            activatedCodes = current.activatedCodes + codeKey
+        )
+        _state.value = updated
+        saveNow()
+
+        if (secret.customSoundKey != null) {
+            audio.playCustomSound(secret.customSoundKey, updated.settings.soundEnabled)
+        } else {
+            audio.playSuccess(updated.settings.soundEnabled, updated.settings.vibrationEnabled)
+        }
+
+        showBanner(
+            title = if (alreadyActive) "Уже открыто: ${secret.nameRu}" else "Секрет открыт: ${secret.nameRu}!",
+            subtitle = "+${NumberFormatter.format(secret.baseCoinsPerTap)} монет за клик",
+            isAchievement = true
+        )
+        _currentTab.value = GameTab.PLAY
+        return true
     }
 
     fun buyUpgrade(upgrade: UpgradeDefinition) {

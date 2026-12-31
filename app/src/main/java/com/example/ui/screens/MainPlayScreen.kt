@@ -177,8 +177,10 @@ fun MainPlayScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${animal.id}/10",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (animal.isSecret) "СЕКРЕТ" else "${animal.id}/10",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (animal.isSecret) FontWeight.ExtraBold else FontWeight.SemiBold
+                        ),
                         color = animal.auraColor
                     )
                 }
@@ -300,18 +302,37 @@ fun MainPlayScreen(
                 }
             }
 
-            // Original animal PNG (untouched appearance!)
+            // Original animal PNG (or crisp framed secret image — untouched appearance!)
             if (animalBitmap != null) {
-                Image(
-                    bitmap = animalBitmap,
-                    contentDescription = animal.nameRu,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(stageSide * 0.84f)
-                        .offset { IntOffset(0, effectiveFloatY.roundToInt()) }
-                        .scale(if (animationsOn) tapScale.value else 1f)
-                        .testTag("current_animal_image")
-                )
+                if (animal.isSecret) {
+                    Box(
+                        modifier = Modifier
+                            .size(stageSide * 0.78f)
+                            .offset { IntOffset(0, effectiveFloatY.roundToInt()) }
+                            .scale(if (animationsOn) tapScale.value else 1f)
+                            .clip(RoundedCornerShape(32.dp))
+                            .border(3.dp, animal.auraColor.copy(alpha = 0.85f), RoundedCornerShape(32.dp))
+                            .testTag("current_animal_image")
+                    ) {
+                        Image(
+                            bitmap = animalBitmap,
+                            contentDescription = animal.nameRu,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
+                    Image(
+                        bitmap = animalBitmap,
+                        contentDescription = animal.nameRu,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(stageSide * 0.84f)
+                            .offset { IntOffset(0, effectiveFloatY.roundToInt()) }
+                            .scale(if (animationsOn) tapScale.value else 1f)
+                            .testTag("current_animal_image")
+                    )
+                }
             }
 
             // Floating earned coin popups above the animal

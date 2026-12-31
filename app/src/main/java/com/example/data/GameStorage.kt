@@ -52,6 +52,14 @@ class GameStorage(context: Context) {
                 }
             }
 
+            val activatedCodes = mutableSetOf<String>()
+            val codesArr = json.optJSONArray("activatedCodes")
+            if (codesArr != null) {
+                for (i in 0 until codesArr.length()) {
+                    activatedCodes.add(codesArr.getString(i))
+                }
+            }
+
             val settingsObj = json.optJSONObject("settings")
             val settings = if (settingsObj != null) {
                 GameSettings(
@@ -77,6 +85,7 @@ class GameStorage(context: Context) {
                 animalLevels = animalLevels,
                 upgradeLevels = upgradeLevels,
                 claimedAchievementIds = claimed,
+                activatedCodes = activatedCodes,
                 settings = settings
             )
         }.getOrElse { GameState() }
@@ -103,6 +112,10 @@ class GameStorage(context: Context) {
 
             put("claimedAchievementIds", JSONArray().apply {
                 state.claimedAchievementIds.sorted().forEach { put(it) }
+            })
+
+            put("activatedCodes", JSONArray().apply {
+                state.activatedCodes.sorted().forEach { put(it) }
             })
 
             put("settings", JSONObject().apply {

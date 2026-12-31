@@ -4,10 +4,12 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,16 +34,45 @@ class SoundAndHapticsManager(private val context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    fun playTap(soundEnabled: Boolean, vibrationEnabled: Boolean) {
+    private val soundPool: SoundPool = SoundPool.Builder()
+        .setMaxStreams(4)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        .build()
+
+    private val kvaSoundId: Int = runCatching {
+        soundPool.load(context, R.raw.one_kva, 1)
+    }.getOrDefault(0)
+
+    fun playTap(
+        soundEnabled: Boolean,
+        vibrationEnabled: Boolean,
+        customSoundKey: String? = null
+    ) {
         if (vibrationEnabled) {
             vibrateShort(18L, 120)
         }
         if (soundEnabled) {
+            if (customSoundKey == "kva" && kvaSoundId != 0) {
+                soundPool.play(kvaSoundId, 1f, 1f, 1, 0, 1f)
+                return
+            }
             val now = System.currentTimeMillis()
             if (now - lastTapSoundMs < 48L) return
             lastTapSoundMs = now
             val pitch = 680.0 + (now % 5) * 45.0
             playTone(freqStart = pitch, freqEnd = pitch * 1.32, durationMs = 70, volume = 0.22f)
+        }
+    }
+
+    fun playCustomSound(soundKey: String, soundEnabled: Boolean) {
+        if (!soundEnabled) return
+        if (soundKey == "kva" && kvaSoundId != 0) {
+            soundPool.play(kvaSoundId, 1f, 1f, 1, 0, 1f)
         }
     }
 
@@ -85,6 +116,7 @@ class SoundAndHapticsManager(private val context: Context) {
         musicActive = false
         musicJob?.cancel()
         musicJob = null
+        runCatching { soundPool.release() }
     }
 
     private fun startMusicLoop() {

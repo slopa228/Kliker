@@ -30,6 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -359,3 +363,82 @@ fun GameBottomBar(
         }
     }
 }
+
+@Composable
+fun SecretCodeCard(
+    onRedeemCode: (String) -> Boolean,
+    modifier: Modifier = Modifier
+) {
+    var inputText by remember { mutableStateOf("") }
+
+    Surface(
+        color = SurfaceCard,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, VioletAccent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+            .testTag("secret_code_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "Секретный код",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = VioletAccent
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Введите код, чтобы открыть секретного персонажа",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    placeholder = { Text("Введите код...", color = TextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = VioletAccent,
+                        unfocusedBorderColor = SurfaceStroke,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = CoinGold,
+                        focusedContainerColor = ObsidianBg.copy(alpha = 0.65f),
+                        unfocusedContainerColor = ObsidianBg.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("secret_code_input")
+                )
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val success = onRedeemCode(inputText)
+                        if (success) inputText = ""
+                    },
+                    enabled = inputText.isNotBlank(),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = VioletAccent,
+                        contentColor = TextPrimary,
+                        disabledContainerColor = SurfaceStroke.copy(alpha = 0.55f),
+                        disabledContentColor = TextSecondary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .testTag("redeem_code_button")
+                ) {
+                    Text(
+                        text = "ОК",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -126,4 +126,70 @@ class AnimalClickerGameTest {
         assertTrue(GameMath.isAchievementReady(taps100, leveled))
         assertFalse(GameMath.isAchievementReady(taps1000, leveled))
     }
+
+    @Test
+    fun secretCodeKvaUnlocksFrogWith100kPerTapAndPersists() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val frog = GameCatalog.secretByCode("  KVA ")
+        assertTrue("Secret code kva should resolve", frog != null)
+        assertEquals(100_000.0, frog!!.baseCoinsPerTap, 0.001)
+        assertEquals(10_000.0, frog.baseCoinsPerSec, 0.001)
+        assertEquals("kva", frog.customSoundKey)
+
+        // Confirm frog image asset is bundled offline
+        val bytes = context.assets.open(frog.assetPath).use { it.readBytes() }
+        assertTrue("Frog asset should not be empty", bytes.size > 10_000)
+
+        // Confirm sound raw resource exists
+        val rawId = context.resources.getIdentifier("one_kva", "raw", context.packageName)
+        assertTrue("R.raw.one_kva should exist", rawId != 0)
+
+        val storage = GameStorage(context)
+        val stateWithKva = GameState(
+            selectedAnimalId = frog.id,
+            unlockedAnimalIds = setOf(1, frog.id),
+            animalLevels = mapOf(1 to 1, frog.id to 1),
+            activatedCodes = setOf("kva")
+        )
+        assertEquals(100_000.0, GameMath.coinsPerTap(stateWithKva), 0.001)
+        assertEquals(10_000.0, GameMath.coinsPerSecond(stateWithKva), 0.001)
+
+        storage.save(stateWithKva)
+        val loaded = storage.load()
+        assertTrue("kva" in loaded.activatedCodes)
+        assertTrue(frog.id in loaded.unlockedAnimalIds)
+        assertEquals(frog.id, loaded.selectedAnimalId)
+        storage.reset()
+    }
+
+    @Test
+    fun secretCodeArtemUnlocksWith50kPerTapAndPersists() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val artem = GameCatalog.secretByCode("Artem")
+        assertTrue("Secret code Artem should resolve case-insensitively", artem != null)
+        assertEquals(50_000.0, artem!!.baseCoinsPerTap, 0.001)
+        assertEquals(5_000.0, artem.baseCoinsPerSec, 0.001)
+        assertEquals("animals/secret_artem.jpg", artem.assetPath)
+
+        val bytes = context.assets.open(artem.assetPath).use { it.readBytes() }
+        assertTrue("Artem asset should not be empty", bytes.size > 5_000)
+
+        val stateWithArtem = GameState(
+            selectedAnimalId = artem.id,
+            unlockedAnimalIds = setOf(1, artem.id),
+            animalLevels = mapOf(1 to 1, artem.id to 1),
+            activatedCodes = setOf("artem")
+        )
+        assertEquals(50_000.0, GameMath.coinsPerTap(stateWithArtem), 0.001)
+        assertEquals(5_000.0, GameMath.coinsPerSecond(stateWithArtem), 0.001)
+
+        val storage = GameStorage(context)
+        storage.save(stateWithArtem)
+        val loaded = storage.load()
+        assertTrue("artem" in loaded.activatedCodes)
+        assertTrue(artem.id in loaded.unlockedAnimalIds)
+        assertEquals(artem.id, loaded.selectedAnimalId)
+        storage.reset()
+    }
 }
+

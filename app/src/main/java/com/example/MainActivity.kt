@@ -104,7 +104,8 @@ class MainActivity : ComponentActivity() {
                                 GameTab.SHOP -> ShopScreen(
                                     state = state,
                                     onUnlockOrSelect = gameViewModel::unlockOrSelectAnimal,
-                                    onLevelUp = gameViewModel::levelUpAnimal
+                                    onLevelUp = gameViewModel::levelUpAnimal,
+                                    onRedeemCode = gameViewModel::redeemCode
                                 )
 
                                 GameTab.UPGRADES -> UpgradesScreen(
@@ -124,7 +125,8 @@ class MainActivity : ComponentActivity() {
                                     onToggleMusic = gameViewModel::toggleMusic,
                                     onToggleVibration = gameViewModel::toggleVibration,
                                     onToggleAnimations = gameViewModel::toggleAnimations,
-                                    onResetProgress = gameViewModel::resetProgress
+                                    onResetProgress = gameViewModel::resetProgress,
+                                    onRedeemCode = gameViewModel::redeemCode
                                 )
                             }
 

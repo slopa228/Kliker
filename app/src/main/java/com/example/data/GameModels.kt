@@ -14,7 +14,10 @@ data class AnimalDefinition(
     val baseLevelCost: Long,
     val levelCostFactor: Double = 1.48,
     val maxLevel: Int = 25,
-    val auraColor: Color
+    val auraColor: Color,
+    val isSecret: Boolean = false,
+    val secretCode: String? = null,
+    val customSoundKey: String? = null
 )
 
 enum class UpgradeType {
@@ -68,6 +71,7 @@ data class GameState(
     val animalLevels: Map<Int, Int> = mapOf(1 to 1),
     val upgradeLevels: Map<String, Int> = emptyMap(),
     val claimedAchievementIds: Set<String> = emptySet(),
+    val activatedCodes: Set<String> = emptySet(),
     val settings: GameSettings = GameSettings()
 ) {
     fun levelOf(animalId: Int): Int = animalLevels[animalId] ?: 1
@@ -290,7 +294,43 @@ object GameCatalog {
         )
     )
 
-    fun animalById(id: Int): AnimalDefinition = animals.firstOrNull { it.id == id } ?: animals.first()
+    val secretAnimals: List<AnimalDefinition> = listOf(
+        AnimalDefinition(
+            id = 101,
+            nameRu = "Лягушка (Ква)",
+            assetPath = "animals/secret_kva.jpg",
+            unlockCost = 0L,
+            baseCoinsPerTap = 100_000.0,
+            baseCoinsPerSec = 10_000.0,
+            baseLevelCost = 250_000L,
+            auraColor = Color(0xFF39FF14),
+            isSecret = true,
+            secretCode = "kva",
+            customSoundKey = "kva"
+        ),
+        AnimalDefinition(
+            id = 102,
+            nameRu = "Артём",
+            assetPath = "animals/secret_artem.jpg",
+            unlockCost = 0L,
+            baseCoinsPerTap = 50_000.0,
+            baseCoinsPerSec = 5_000.0,
+            baseLevelCost = 50_000L,
+            auraColor = Color(0xFF38BDF8),
+            isSecret = true,
+            secretCode = "artem",
+            customSoundKey = null
+        )
+    )
+
+    val allAnimals: List<AnimalDefinition> = animals + secretAnimals
+
+    fun animalById(id: Int): AnimalDefinition = allAnimals.firstOrNull { it.id == id } ?: animals.first()
+    fun secretByCode(rawCode: String): AnimalDefinition? {
+        val normalized = rawCode.trim().lowercase()
+        if (normalized.isEmpty()) return null
+        return secretAnimals.firstOrNull { it.secretCode?.lowercase() == normalized }
+    }
 }
 
 object GameMath {
@@ -357,7 +397,7 @@ object GameMath {
     fun achievementProgress(def: AchievementDefinition, state: GameState): Long = when (def.type) {
         AchievementType.TAPS -> state.totalTaps
         AchievementType.TOTAL_COINS -> state.totalCoinsEarned.toLong()
-        AchievementType.UNLOCKED_ANIMALS -> state.unlockedAnimalIds.size.toLong()
+        AchievementType.UNLOCKED_ANIMALS -> state.unlockedAnimalIds.count { id -> id in 1..10 }.toLong()
         AchievementType.UPGRADES_BOUGHT -> state.totalUpgradesBought().toLong()
         AchievementType.MAX_ANIMAL_LEVEL -> state.animalLevels.values.maxOrNull()?.toLong() ?: 1L
     }
