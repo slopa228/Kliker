@@ -1,0 +1,127 @@
+package com.example.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+class GameStorage(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun load(): GameState {
+        val raw = prefs.getString(KEY_STATE, null) ?: return GameState()
+        return runCatching {
+            val json = JSONObject(raw)
+            val unlocked = mutableSetOf<Int>()
+            val unlockedArr = json.optJSONArray("unlockedAnimalIds")
+            if (unlockedArr != null) {
+                for (i in 0 until unlockedArr.length()) {
+                    unlocked.add(unlockedArr.getInt(i))
+                }
+            }
+            if (unlocked.isEmpty()) unlocked.add(1)
+
+            val animalLevels = mutableMapOf<Int, Int>()
+            val levelsObj = json.optJSONObject("animalLevels")
+            if (levelsObj != null) {
+                val keys = levelsObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val id = key.toIntOrNull()
+                    if (id != null) {
+                        animalLevels[id] = levelsObj.optInt(key, 1).coerceAtLeast(1)
+                    }
+                }
+            }
+            if (!animalLevels.containsKey(1)) animalLevels[1] = 1
+
+            val upgradeLevels = mutableMapOf<String, Int>()
+            val upgradesObj = json.optJSONObject("upgradeLevels")
+            if (upgradesObj != null) {
+                val keys = upgradesObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    upgradeLevels[key] = upgradesObj.optInt(key, 0).coerceAtLeast(0)
+                }
+            }
+
+            val claimed = mutableSetOf<String>()
+            val claimedArr = json.optJSONArray("claimedAchievementIds")
+            if (claimedArr != null) {
+                for (i in 0 until claimedArr.length()) {
+                    claimed.add(claimedArr.getString(i))
+                }
+            }
+
+            val settingsObj = json.optJSONObject("settings")
+            val settings = if (settingsObj != null) {
+                GameSettings(
+                    soundEnabled = settingsObj.optBoolean("soundEnabled", true),
+                    musicEnabled = settingsObj.optBoolean("musicEnabled", false),
+                    vibrationEnabled = settingsObj.optBoolean("vibrationEnabled", true),
+                    animationsEnabled = settingsObj.optBoolean("animationsEnabled", true)
+                )
+            } else {
+                GameSettings()
+            }
+
+            val selectedId = json.optInt("selectedAnimalId", 1).let {
+                if (it in unlocked) it else unlocked.minOrNull() ?: 1
+            }
+
+            GameState(
+                coins = json.optDouble("coins", 0.0).coerceAtLeast(0.0),
+                totalCoinsEarned = json.optDouble("totalCoinsEarned", 0.0).coerceAtLeast(0.0),
+                totalTaps = json.optLong("totalTaps", 0L).coerceAtLeast(0L),
+                selectedAnimalId = selectedId,
+                unlockedAnimalIds = unlocked,
+                animalLevels = animalLevels,
+                upgradeLevels = upgradeLevels,
+                claimedAchievementIds = claimed,
+                settings = settings
+            )
+        }.getOrElse { GameState() }
+    }
+
+    fun save(state: GameState) {
+        val json = JSONObject().apply {
+            put("coins", state.coins)
+            put("totalCoinsEarned", state.totalCoinsEarned)
+            put("totalTaps", state.totalTaps)
+            put("selectedAnimalId", state.selectedAnimalId)
+
+            put("unlockedAnimalIds", JSONArray().apply {
+                state.unlockedAnimalIds.sorted().forEach { put(it) }
+            })
+
+            put("animalLevels", JSONObject().apply {
+                state.animalLevels.forEach { (id, level) -> put(id.toString(), level) }
+            })
+
+            put("upgradeLevels", JSONObject().apply {
+                state.upgradeLevels.forEach { (id, level) -> put(id, level) }
+            })
+
+            put("claimedAchievementIds", JSONArray().apply {
+                state.claimedAchievementIds.sorted().forEach { put(it) }
+            })
+
+            put("settings", JSONObject().apply {
+                put("soundEnabled", state.settings.soundEnabled)
+                put("musicEnabled", state.settings.musicEnabled)
+                put("vibrationEnabled", state.settings.vibrationEnabled)
+                put("animationsEnabled", state.settings.animationsEnabled)
+            })
+        }
+        prefs.edit().putString(KEY_STATE, json.toString()).apply()
+    }
+
+    fun reset(): GameState {
+        prefs.edit().remove(KEY_STATE).apply()
+        return GameState()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "animal_clicker_save_v1"
+        private const val KEY_STATE = "game_state_json"
+    }
+}

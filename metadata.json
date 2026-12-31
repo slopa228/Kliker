@@ -1,0 +1,6 @@
+{
+  "name": "Кликер животных",
+  "description": "Оффлайн игра-кликер с 10 животными, прокачкой, магазином, достижениями и локальным сохранением прогресса.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
